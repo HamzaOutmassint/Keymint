@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => {
         ...data,
       })),
     },
-    vault: { update: vi.fn(async () => ({ syncSequence: 5 })) },
+    vault: { updateManyAndReturn: vi.fn(async () => [{ syncSequence: 5 }]) },
     vaultMutation: { create: vi.fn(async () => ({})), findUnique: vi.fn(async () => null) },
   };
   return {

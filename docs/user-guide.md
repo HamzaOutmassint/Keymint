@@ -84,11 +84,22 @@ Entries with codes show how many are left, such as **7/10 codes**. Click the key
 
 Recovery codes are included in encrypted `.kmvault` backups but **not** in CSV exports.
 
+## Environment variables
+
+The **Projects** page keeps each project's environment variables, such as `DATABASE_URL` or API keys, encrypted in your vault. A new project starts with **Development**, **Preview**, and **Production** environments; you can add, rename, copy, or delete environments in each project.
+
+- **Add variable** stores one name and value. Variables are **secret** by default, which means the value stays masked until you reveal it. Names starting with a public prefix such as `NEXT_PUBLIC_` or `VITE_` are suggested as not secret, because those frameworks put them in the code sent to browsers. Every value is encrypted either way.
+- **Import .env** reads a `.env` file, such as `.env.local`, or pasted text in your browser. Check the preview, then choose whether to add only new variables, also update existing ones, or replace the whole environment. Lines Keymint cannot read are listed by line number.
+- **Copy as .env** copies one environment to the clipboard in `.env` format. Paste it straight where it is needed. Variables that cannot be written safely in that format, including names with `.` or `-`, are listed so you can copy them one at a time. Keymint does not offer a `.env` download, because a file on disk is not encrypted.
+- Revealed values hide again after 30 seconds, or as soon as you switch tab or environment.
+
+One project can hold up to 20 environments and 500 variables per environment, within a 64 KiB size budget shown on the project page. Projects are included in encrypted `.kmvault` backups but **not** in CSV exports.
+
 ## Folders and search
 
 - **Dashboard** shows your counts, recent entries, and favourites.
 - **Folders** can be created, renamed, sorted, and deleted. Deleting a folder keeps its passwords; they just become uncategorised.
-- **Search** looks through names, usernames, emails, websites, notes, and folder names. It runs entirely in your browser. Open it with `Ctrl + K` on Windows and Linux, or `⌘ + K` on macOS.
+- **Search** looks through names, usernames, emails, websites, notes, folder names, and project, environment, and variable names. Variable values are never searched. It runs entirely in your browser. Open it with `Ctrl + K` on Windows and Linux, or `⌘ + K` on macOS.
 
 ## Account security settings
 
@@ -99,9 +110,11 @@ Open **Settings** to:
 - change your email address (both the old and the new address must confirm);
 - set up, replace, or remove an authenticator app, and regenerate recovery codes;
 - add or remove passkeys;
-- review and revoke active sessions;
+- see the devices signed in to your account and sign any of them out (a device stays listed until it signs out or its session expires, even if the browser was closed);
 - change your Master Password;
 - rotate your Vault Key.
+
+Changing your Master Password, rotating your Vault Key, and exporting your vault ask for your current Master Password. If two-factor authentication is on, replacing or turning off your authenticator, regenerating recovery codes, and adding a passkey also ask for a code from your authenticator app or one unused recovery code.
 
 ### Change Master Password vs. rotate Vault Key
 
@@ -126,7 +139,7 @@ Use a strong, unique backup passphrase. Treat CSV files as highly sensitive, and
 
 - Encrypted backups need their passphrase or Recovery Key.
 - CSV files must use Keymint's column headers, and are limited to 4 MB and 500 entries.
-- When a duplicate is found (same name and username), you can choose to **skip** or **replace** it.
+- When a duplicate is found (same name and username, or a project with the same name), you can choose to **skip** or **replace** it.
 
 Keep the page open until the import finishes, then create a fresh encrypted backup.
 

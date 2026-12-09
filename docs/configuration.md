@@ -64,6 +64,10 @@ Keymint protects your vault with browser-side encryption, but a safe deployment 
 - **Run the retention job daily** (see below).
 - **Keep dependencies up to date** and rebuild the image when security fixes are released.
 
+### Upgrading vault rotation
+
+Stop old Keymint instances before applying the pending-rotation invalidation migration and starting the new release. The migration discards only unfinished rotation staging; live wrappers and records are unchanged. Reload old browser tabs before starting a new rotation. A Recovery Key generated for an unfinished rotation was not activated.
+
 ## Health checks
 
 | Endpoint | Purpose |

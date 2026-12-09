@@ -28,16 +28,32 @@ import type {
   VaultRecordProtectedHeader,
   VaultRecordProtectedHeaderV1,
   VaultRecordProtectedHeaderV2,
-  VaultRecordType,
 } from "./types";
+import { isVaultRecordType, type VaultRecordType } from "./record-types";
 
 export const MAX_RECORD_PLAINTEXT_BYTES = 65536 as const;
 export const MAX_RECOVERY_CODES = 64 as const;
 export const MAX_RECOVERY_CODE_LENGTH = 128 as const;
+export const MAX_ENV_PROJECT_NAME_LENGTH = 120 as const;
+export const MAX_ENV_PROJECT_NOTES_LENGTH = 2000 as const;
+export const MAX_ENV_ENVIRONMENTS = 20 as const;
+export const MAX_ENV_ENVIRONMENT_NAME_LENGTH = 40 as const;
+export const MAX_ENV_VARIABLES_PER_ENVIRONMENT = 500 as const;
+export const MAX_ENV_KEY_LENGTH = 256 as const;
+// The 64 KiB record cap is the binding limit; this bound only guards the validator.
+export const MAX_ENV_VALUE_LENGTH = 65536 as const;
+/** A portable environment variable name: ASCII letter or underscore, then letters, digits, `_`, `.`, `-`. */
+export const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,255}$/;
 
 const CREDENTIAL_KEYS = ["categoryId", "email", "favorite", "lastViewedAt", "name", "notes", "password", "passwordUpdatedAt", "username", "website"] as const;
 // Any C0/C1 control character, including tabs and line breaks.
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
+// Control characters other than tab, line feed, and carriage return. NUL cannot
+// exist in a process environment and ESC/CSI enable terminal escape injection.
+const ENV_VALUE_FORBIDDEN_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+// Control, zero-width, bidirectional-override, and line/paragraph separator
+// characters, which can hide or reorder text in names or inject lines when exported.
+const NAME_FORBIDDEN_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 export const MAX_RECORD_CIPHERTEXT_BYTES = MAX_RECORD_PLAINTEXT_BYTES + TAG_BYTES;
 
 /** Validates a complete opaque record envelope without decrypting its payload. */
@@ -133,6 +149,72 @@ function validateRecoveryCodeSet(value: unknown): void {
   }
 }
 
+/** Validates a display name: trimmed, bounded, and free of invisible or line-breaking characters. */
+function assertDisplayName(value: unknown, maximum: number, field: string): asserts value is string {
+  assertStringLength(value, 1, maximum, field);
+  if (value.trim() !== value || NAME_FORBIDDEN_CHARACTER.test(value)) {
+    throw new TypeError(`${field} must be trimmed text without control or invisible characters`);
+  }
+}
+
+/** Case-insensitive identity used for environment names, independent of the runtime locale. */
+export function envEnvironmentNameIdentity(name: string): string {
+  return name.toLocaleLowerCase("en-US");
+}
+
+/**
+ * Strictly validates a project's environment variables. Errors identify the
+ * environment and variable position, never a value, because values are secrets.
+ */
+function validateEnvProjectValue(value: unknown): void {
+  assertExactKeys(value, ["environments", "favorite", "name", "notes"], "environment project value");
+  assertDisplayName(value.name, MAX_ENV_PROJECT_NAME_LENGTH, "project name");
+  assertStringLength(value.notes, 0, MAX_ENV_PROJECT_NOTES_LENGTH, "project notes");
+  if (ENV_VALUE_FORBIDDEN_CHARACTER.test(value.notes)) {
+    throw new TypeError("project notes must not contain control characters");
+  }
+  if (typeof value.favorite !== "boolean") throw new TypeError("favorite must be a boolean");
+  const environments = value.environments;
+  if (!Array.isArray(environments) || environments.length < 1 || environments.length > MAX_ENV_ENVIRONMENTS) {
+    throw new RangeError(`a project must contain between 1 and ${MAX_ENV_ENVIRONMENTS} environments`);
+  }
+  const environmentIds = new Set<string>();
+  const environmentNames = new Set<string>();
+  environments.forEach((environment: unknown, environmentIndex: number) => {
+    const where = `environment ${environmentIndex + 1}`;
+    assertExactKeys(environment, ["id", "name", "variables"], where);
+    assertUuidV4(environment.id, `${where} id`);
+    if (environmentIds.has(environment.id)) throw new TypeError(`${where} id is duplicated`);
+    environmentIds.add(environment.id);
+    assertDisplayName(environment.name, MAX_ENV_ENVIRONMENT_NAME_LENGTH, `${where} name`);
+    const nameIdentity = envEnvironmentNameIdentity(environment.name);
+    if (environmentNames.has(nameIdentity)) throw new TypeError(`${where} name is duplicated`);
+    environmentNames.add(nameIdentity);
+    const variables = environment.variables;
+    if (!Array.isArray(variables) || variables.length > MAX_ENV_VARIABLES_PER_ENVIRONMENT) {
+      throw new RangeError(`${where} must contain at most ${MAX_ENV_VARIABLES_PER_ENVIRONMENT} variables`);
+    }
+    const keys = new Set<string>();
+    variables.forEach((variable: unknown, variableIndex: number) => {
+      const position = `${where} variable ${variableIndex + 1}`;
+      assertExactKeys(variable, ["key", "secret", "value"], position);
+      if (typeof variable.key !== "string" || !ENV_KEY_PATTERN.test(variable.key)) {
+        throw new TypeError(`${position} key is not a valid environment variable name`);
+      }
+      if (keys.has(variable.key)) throw new TypeError(`${where} key ${variable.key} is duplicated`);
+      keys.add(variable.key);
+      if (typeof variable.secret !== "boolean") throw new TypeError(`${position} secret must be a boolean`);
+      if (typeof variable.value !== "string") throw new TypeError(`${position} value must be a string`);
+      if (variable.value.length > MAX_ENV_VALUE_LENGTH) {
+        throw new RangeError(`${where} key ${variable.key} value is too long`);
+      }
+      if (ENV_VALUE_FORBIDDEN_CHARACTER.test(variable.value)) {
+        throw new TypeError(`${where} key ${variable.key} value contains a forbidden control character`);
+      }
+    });
+  });
+}
+
 /** Strictly validates the category value schema and field bounds. */
 function validateCategoryValue(value: unknown): void {
   const hasPinned = typeof value === "object" && value !== null && "pinned" in value;
@@ -186,7 +268,7 @@ export function validateVaultRecordProtectedHeader(
       throw new TypeError("Unsupported record application or encryption version");
     }
     if (header.userId !== header.ownerId) throw new TypeError("AAD userId must match ownerId");
-    if (!["credential", "category", "vaultSettings", "vaultActivity", "tombstone"].includes(header.recordType as string)) {
+    if (!isVaultRecordType(header.recordType)) {
       throw new TypeError("Unsupported authenticated record type");
     }
     if ((header.state === "deleted") !== (header.recordType === "tombstone")) {
@@ -238,6 +320,9 @@ export function validateVaultPayload(
         break;
       case "vaultActivity":
         validateVaultActivityValue(payload.value);
+        break;
+      case "envProject":
+        validateEnvProjectValue(payload.value);
         break;
       default:
         throw new TypeError("Unsupported record payload type");

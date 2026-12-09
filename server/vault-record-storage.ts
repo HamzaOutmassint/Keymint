@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { VaultRecordEnvelope } from "@/lib/vault-crypto";
 import { MAX_VAULT_RECORDS, VAULT_SYNC_PAGE_SIZE } from "@/lib/vault-limits";
 import { ApiError } from "@/server/http";
-import { serializeVaultRecord, validateMutationRecord } from "@/server/v2-vault";
+import { serializeVaultRecord, validateMutationRecord, vaultKeyChanged } from "@/server/v2-vault";
 
 type EncryptedMutationItem = {
   expectedRevision: string | null;
@@ -48,6 +48,24 @@ export async function fetchEncryptedRecord(userId: string, recordId: string): Pr
   return serializeVaultRecord(row);
 }
 
+/**
+ * Picks one sync page from rows ordered by sequence, fetched with a limit of
+ * `pageSize + 1`. A mutation shares one sequence, and the numeric cursor cannot
+ * point inside a sequence, so a page never splits one. Writers keep every
+ * sequence at or below MAX_RECORDS_PER_SYNC_SEQUENCE records for this reason.
+ */
+export function selectSyncPage<T extends { syncSequence: number }>(
+  rows: T[],
+  upperBound: number,
+  pageSize = VAULT_SYNC_PAGE_SIZE,
+) {
+  if (rows.length <= pageSize) return { page: rows, nextCursor: upperBound };
+  const overflowSequence = rows[pageSize].syncSequence;
+  const page = rows.slice(0, pageSize).filter((row) => row.syncSequence < overflowSequence);
+  if (!page.length) throw new ApiError(500, "Encrypted synchronization page is invalid");
+  return { page, nextCursor: page.at(-1)!.syncSequence };
+}
+
 /** Returns only opaque envelopes changed after a server synchronization cursor. */
 export async function syncEncryptedRecords(userId: string, cursor: number) {
   const vault = await prisma.vault.findFirst({
@@ -73,16 +91,7 @@ export async function syncEncryptedRecords(userId: string, cursor: number) {
     take: VAULT_SYNC_PAGE_SIZE + 1,
   });
 
-  // A mutation batch shares one sequence. Never split that sequence across
-  // pages because the numeric cursor cannot represent a position within it.
-  let page = rows;
-  let nextCursor = vault.syncSequence;
-  if (rows.length > VAULT_SYNC_PAGE_SIZE) {
-    const overflowSequence = rows[VAULT_SYNC_PAGE_SIZE].syncSequence;
-    page = rows.slice(0, VAULT_SYNC_PAGE_SIZE).filter((row) => row.syncSequence < overflowSequence);
-    if (!page.length) throw new ApiError(500, "Encrypted synchronization page is invalid");
-    nextCursor = page.at(-1)!.syncSequence;
-  }
+  const { page, nextCursor } = selectSyncPage(rows, vault.syncSequence);
   // Re-read after the row query. If a concurrent mutation moved a row beyond
   // the captured upper bound, hasMore forces the client to fetch it rather
   // than incorrectly treating the earlier snapshot cursor as complete.
@@ -145,11 +154,12 @@ export async function applyEncryptedRecordMutation(options: {
     return await prisma.$transaction(async (transaction) => {
       // Updating the owning vault first serializes quota and revision checks
       // for this account. Any later error rolls this increment back.
-      const advanced = await transaction.vault.update({
-        where: { id: vault.id, userId: options.userId },
+      const [advanced] = await transaction.vault.updateManyAndReturn({
+        where: { id: vault.id, userId: options.userId, currentKeyVersion: vault.currentKeyVersion },
         data: { syncSequence: { increment: 1 } },
         select: { syncSequence: true },
       });
+      if (!advanced) throw vaultKeyChanged();
       // A concurrent request with this idempotency key may have committed
       // while this transaction was waiting for the vault row lock.
       const concurrentReplay = await transaction.vaultMutation.findUnique({

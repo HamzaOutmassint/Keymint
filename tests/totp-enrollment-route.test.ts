@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   revoke: vi.fn(),
   notify: vi.fn(),
   rateLimit: vi.fn(),
+  verifySecondFactor: vi.fn(),
+  log: vi.fn(),
 }));
 
 vi.mock("@/server/http", async () => {
@@ -37,6 +39,8 @@ vi.mock("@/server/security/totp", () => ({ beginTotpEnrollment: mocks.begin, com
 vi.mock("@/server/security/auth-lifecycle", () => ({ revokeUserAccessAfterTwoFactorChange: mocks.revoke }));
 vi.mock("@/server/security/security-notifications", () => ({ notifySecurityChange: mocks.notify }));
 vi.mock("@/server/rate-limit", () => ({ assertRateLimit: mocks.rateLimit }));
+vi.mock("@/server/security/second-factor", () => ({ verifySecondFactor: mocks.verifySecondFactor }));
+vi.mock("@/server/activity", () => ({ logActivityBestEffort: mocks.log }));
 
 import { POST, PUT } from "@/app/api/security/totp/enrollment/route";
 
@@ -49,6 +53,7 @@ describe("TOTP enrollment route", () => {
     mocks.complete.mockResolvedValue("completed");
     mocks.revoke.mockResolvedValue(undefined);
     mocks.rateLimit.mockResolvedValue(undefined);
+    mocks.verifySecondFactor.mockResolvedValue(true);
   });
 
   it("requires the current login password before staging material", async () => {
@@ -64,9 +69,35 @@ describe("TOTP enrollment route", () => {
     );
   });
 
+  it("requires a current second factor to replace an active authenticator", async () => {
+    const response = await POST(new Request("http://localhost/api/security/totp/enrollment", { method: "POST" }));
+    expect(response.status).toBe(403);
+    expect(mocks.verifySecondFactor).not.toHaveBeenCalled();
+    expect(mocks.begin).not.toHaveBeenCalled();
+  });
+
+  it("rejects a wrong second factor without staging material", async () => {
+    mocks.parsed = { password: "correct password", secondFactor: "000000" };
+    mocks.verifySecondFactor.mockResolvedValue(false);
+    const response = await POST(new Request("http://localhost/api/security/totp/enrollment", { method: "POST" }));
+    expect(response.status).toBe(401);
+    expect(mocks.begin).not.toHaveBeenCalled();
+    expect(mocks.rateLimit).toHaveBeenCalledWith("security-second-factor:user-1", "user-1", 5, 300);
+  });
+
+  it("does not use up the second factor when the password is wrong", async () => {
+    mocks.parsed = { password: "wrong password", secondFactor: "123456" };
+    mocks.verifyPassword.mockResolvedValue(false);
+    const response = await POST(new Request("http://localhost/api/security/totp/enrollment", { method: "POST" }));
+    expect(response.status).toBe(401);
+    expect(mocks.verifySecondFactor).not.toHaveBeenCalled();
+  });
+
   it("stages an enrollment without exposing active database material", async () => {
+    mocks.parsed = { password: "correct password", secondFactor: "123456" };
     const response = await POST(new Request("http://localhost/api/security/totp/enrollment", { method: "POST" }));
     expect(response.status).toBe(200);
+    expect(mocks.verifySecondFactor).toHaveBeenCalledWith("user-1", "123456");
     expect(mocks.begin).toHaveBeenCalledWith("user-1", "person@example.com");
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
@@ -89,5 +120,6 @@ describe("TOTP enrollment route", () => {
     expect(response.status).toBe(200);
     expect(mocks.revoke).toHaveBeenCalledWith("user-1", "current-token");
     expect(mocks.notify).toHaveBeenCalledWith("user-1", "totp-replaced");
+    expect(mocks.log).toHaveBeenCalledWith(expect.any(Request), "user-1", "SETTINGS_CHANGED");
   });
 });

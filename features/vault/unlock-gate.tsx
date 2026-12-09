@@ -10,6 +10,7 @@ import { vaultCryptoClient } from "./crypto-client";
 import { useVaultStore } from "./store";
 import { downloadVaultRecoveryMaterial, unlockVaultFromServer } from "./unlock-client";
 import { VAULT_QUERY_KEY } from "./data";
+import { resetActivityThrottle } from "@/features/activity/log-client";
 
 export function VaultUnlockGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -37,6 +38,7 @@ export function VaultUnlockGate({ children }: { children: ReactNode }) {
       queryClient.removeQueries({ queryKey: VAULT_QUERY_KEY });
       vaultCryptoClient.lock();
       useVaultStore.getState().lock();
+      resetActivityThrottle();
     };
     const recordActivity = (event: Event) => {
       if (event.isTrusted && document.visibilityState === "visible") lastActivity = performance.now();

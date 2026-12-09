@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { logActivityBestEffort } from "@/server/activity";
 import {
   assertFreshAccountAuthentication,
   assertSameOrigin,
@@ -34,11 +35,13 @@ export async function PUT(request: Request) {
     const session = await requireSession(request);
     assertFreshAccountAuthentication(session);
     const body = await parseJson(request, recoverySchema, 32_768);
-    return ok(await replaceRecoveryWrappers(
+    const result = await replaceRecoveryWrappers(
       session.user.id,
       body.masterWrapper,
       body.recoveryWrapper,
-    ));
+    );
+    await logActivityBestEffort(request, session.user.id, "SETTINGS_CHANGED");
+    return ok(result);
   } catch (error) {
     return handleApiError(error);
   }

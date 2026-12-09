@@ -1,20 +1,24 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/components/ui";
+import { api, ApiRequestError } from "@/components/ui";
 import { vaultCryptoClient } from "./crypto-client";
 import { useVaultStore } from "./store";
+import { chunkRecords } from "./record-batches";
 import type {
   CategoryPayloadV1,
   CategoryValueV1,
   CredentialPayloadV1,
   CredentialValueV1,
+  EnvProjectPayloadV1,
+  EnvProjectValueV1,
   JsonObject,
   VaultPayloadBase,
   VaultRecordEnvelope,
 } from "@/lib/vault-crypto";
-import type { Category, Credential } from "@/types/vault";
-import { logClientActivity } from "@/features/activity/log-client";
+import type { Category, Credential, EnvProject } from "@/types/vault";
+import { logClientActivity, type ClientActivityAction } from "@/features/activity/log-client";
+import { assertEnvProjectFits } from "@/lib/env-projects";
 
 export const VAULT_QUERY_KEY = ["decrypted-vault"] as const;
 
@@ -24,12 +28,22 @@ export type VaultSnapshot = {
   payloads: VaultPayloadBase[];
   categories: Category[];
   credentials: Credential[];
+  envProjects: EnvProject[];
   payloadById: Map<string, VaultPayloadBase>;
+  /** Records that could not be decrypted; they are hidden and left untouched. */
+  unreadable: UnreadableRecord[];
 };
+
+export type UnreadableRecord = { id: string; revision: string };
 
 type SyncResponse = { cursor: string; hasMore: boolean; records: VaultRecordEnvelope[]; protocolVersion: 2 };
 
-function materialize(payloads: VaultPayloadBase[], envelopes: VaultRecordEnvelope[], cursor: string): VaultSnapshot {
+function materialize(
+  payloads: VaultPayloadBase[],
+  envelopes: VaultRecordEnvelope[],
+  cursor: string,
+  unreadable: UnreadableRecord[] = [],
+): VaultSnapshot {
   const categoryPayloads = payloads.filter((item): item is CategoryPayloadV1 => item.type === "category");
   const credentialPayloads = payloads.filter((item): item is CredentialPayloadV1 => item.type === "credential");
   const counts = new Map<string, number>();
@@ -66,7 +80,28 @@ function materialize(payloads: VaultPayloadBase[], envelopes: VaultRecordEnvelop
       category: category ? { id: category.id, name: category.name, color: category.color, icon: category.icon } : null,
     };
   });
-  return { cursor, envelopes, payloads, categories, credentials, payloadById: new Map(payloads.map((item) => [item.id, item])) };
+  const envProjects: EnvProject[] = payloads
+    .filter((item): item is EnvProjectPayloadV1 => item.type === "envProject")
+    .map((item) => ({
+      id: item.id,
+      name: item.value.name,
+      notes: item.value.notes,
+      favorite: item.value.favorite,
+      environments: item.value.environments,
+      variableCount: item.value.environments.reduce((total, environment) => total + environment.variables.length, 0),
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    }));
+  return {
+    cursor,
+    envelopes,
+    payloads,
+    categories,
+    credentials,
+    envProjects,
+    payloadById: new Map(payloads.map((item) => [item.id, item])),
+    unreadable,
+  };
 }
 
 export async function loadVaultSnapshot(): Promise<VaultSnapshot> {
@@ -85,12 +120,15 @@ export async function loadVaultSnapshot(): Promise<VaultSnapshot> {
     cursor = response.cursor;
     hasMore = response.hasMore;
   }
-  let records = [...envelopeById.values()];
-  let decrypted = await vaultCryptoClient.decryptRecords(records);
+  const opened = await vaultCryptoClient.openRecords([...envelopeById.values()]);
+  const unreadableIds = new Set(opened.unreadable.map((item) => item.id));
+  // Unreadable records stay out of upgrades, exports, and rotation input.
+  let records = [...envelopeById.values()].filter((item) => !unreadableIds.has(item.protected.recordId));
+  let decrypted = opened.payloads;
   const upgrades = await vaultCryptoClient.upgradeRecordEnvelopes(records);
   if (upgrades.length) {
-    for (let index = 0; index < upgrades.length; index += 100) {
-      await persistBatch(upgrades.slice(index, index + 100).map(({ envelope, expectedRevision }) => ({ envelope, expectedRevision })));
+    for (const batch of chunkRecords(upgrades.map(({ envelope, expectedRevision }) => ({ envelope, expectedRevision })))) {
+      await persistBatch(batch);
     }
     const upgradedEnvelopeById = new Map(upgrades.map((item) => [item.envelope.protected.recordId, item.envelope]));
     const payloadById = new Map(upgrades.map((item) => [item.payload.id, item.payload]));
@@ -98,7 +136,7 @@ export async function loadVaultSnapshot(): Promise<VaultSnapshot> {
     decrypted = decrypted.map((item) => payloadById.get(item.id) ?? item);
   }
   const payloads = decrypted.filter((item): item is VaultPayloadBase => item.type !== "tombstone");
-  return materialize(payloads, records, cursor);
+  return materialize(payloads, records, cursor, opened.unreadable);
 }
 
 export function useVaultData() {
@@ -134,28 +172,66 @@ async function persist(envelope: VaultRecordEnvelope, expectedRevision: string |
   });
 }
 
+type SaveOptions = {
+  /** Set to false when the caller logs one event for a bulk operation, such as an import. */
+  log?: boolean;
+};
+
+function saveActivity(type: VaultPayloadBase["type"], existing: boolean): ClientActivityAction | null {
+  if (type === "credential") return existing ? "PASSWORD_EDITED" : "PASSWORD_CREATED";
+  if (type === "category") return existing ? null : "CATEGORY_CREATED";
+  if (type === "envProject") return existing ? "ENV_PROJECT_UPDATED" : "ENV_PROJECT_CREATED";
+  return null;
+}
+
 export function useVaultMutations() {
   const queryClient = useQueryClient();
   const current = (id: string) => queryClient.getQueryData<VaultSnapshot>(VAULT_QUERY_KEY)?.payloadById.get(id);
   const refresh = () => queryClient.invalidateQueries({ queryKey: VAULT_QUERY_KEY });
 
-  async function save(type: VaultPayloadBase["type"], value: JsonObject, id?: string) {
+  async function save(type: VaultPayloadBase["type"], value: JsonObject, id?: string, options: SaveOptions = {}) {
     const existing = id ? current(id) : undefined;
     const encrypted = await vaultCryptoClient.encryptRecord({ current: existing, type, value, now: new Date().toISOString() });
     await persist(encrypted.envelope, existing?.revision ?? null);
-    if (type === "credential") {
-      await logClientActivity(existing ? "PASSWORD_EDITED" : "PASSWORD_CREATED");
-    } else if (type === "category" && !existing) {
-      await logClientActivity("CATEGORY_CREATED");
-    }
+    const action = saveActivity(type, Boolean(existing));
+    if (action && options.log !== false) await logClientActivity(action);
     await refresh();
     return encrypted.payload;
+  }
+
+  /**
+   * Applies `update` to the latest decrypted project in the cache. When another
+   * tab changed the project first (409), it reloads the vault and re-applies
+   * the same edit once, so independent edits are not lost.
+   */
+  async function updateEnvProject(
+    id: string,
+    update: (value: EnvProjectValueV1) => EnvProjectValueV1,
+    options: SaveOptions = {},
+  ) {
+    for (let attempt = 0; ; attempt += 1) {
+      const existing = current(id);
+      if (!existing || existing.type !== "envProject") throw new Error("This project no longer exists");
+      const next = update((existing as EnvProjectPayloadV1).value);
+      assertEnvProjectFits(next);
+      try {
+        return await save("envProject", next, id, options);
+      } catch (error) {
+        if (attempt > 0 || !(error instanceof ApiRequestError) || error.status !== 409) throw error;
+        await queryClient.fetchQuery({ queryKey: VAULT_QUERY_KEY, queryFn: loadVaultSnapshot, staleTime: 0 });
+      }
+    }
   }
 
   return {
     saveRecord: save,
     saveCredential: (value: CredentialValueV1, id?: string) => save("credential", value, id),
     saveCategory: (value: CategoryValueV1, id?: string) => save("category", value, id),
+    saveEnvProject: (value: EnvProjectValueV1, id?: string, options?: SaveOptions) => {
+      assertEnvProjectFits(value);
+      return save("envProject", value, id, options);
+    },
+    updateEnvProject,
     /**
      * Applies `update` to the latest decrypted credential value in the cache,
      * not a possibly stale UI copy, so quick successive edits (for example
@@ -172,6 +248,22 @@ export function useVaultMutations() {
       await persist(await vaultCryptoClient.deleteRecord(existing), existing.revision);
       if (existing.type === "credential") await logClientActivity("PASSWORD_DELETED");
       else if (existing.type === "category") await logClientActivity("CATEGORY_DELETED");
+      else if (existing.type === "envProject") await logClientActivity("ENV_PROJECT_DELETED");
+      await refresh();
+    },
+    /**
+     * Replaces records that cannot be decrypted with tombstones. Deleting needs
+     * only the record id and current revision, both in the plaintext header.
+     */
+    removeUnreadable: async (records: UnreadableRecord[]) => {
+      const now = new Date().toISOString();
+      const deletions = [];
+      for (const record of records) {
+        const current = { id: record.id, revision: record.revision } as VaultPayloadBase;
+        deletions.push({ envelope: await vaultCryptoClient.deleteRecord(current, now), expectedRevision: record.revision });
+      }
+      for (const batch of chunkRecords(deletions)) await persistBatch(batch);
+      await logClientActivity("SETTINGS_CHANGED");
       await refresh();
     },
     touchCredential: async (credential: Credential) => {
@@ -185,9 +277,13 @@ export function useVaultMutations() {
   };
 }
 
+/**
+ * Searches decrypted data in the browser. Environment projects match on the
+ * project name, environment names, and variable keys, never on values.
+ */
 export function searchVault(snapshot: VaultSnapshot, query: string) {
   const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return { credentials: [], categories: [], recent: [] };
+  if (!needle) return { credentials: [], categories: [], envProjects: [], recent: [] };
   const categories = snapshot.categories.filter((item) => item.name.toLocaleLowerCase().includes(needle)).slice(0, 10);
   const credentials = snapshot.credentials.filter((item) =>
     [item.name, item.username, item.email, item.website, item.notes, item.category?.name]
@@ -195,5 +291,11 @@ export function searchVault(snapshot: VaultSnapshot, query: string) {
   ).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 20);
   const recent = [...snapshot.credentials].filter((item) => item.lastViewed)
     .sort((a, b) => Date.parse(b.lastViewed ?? "") - Date.parse(a.lastViewed ?? "")).slice(0, 5);
-  return { credentials, categories, recent };
+  const envProjects = snapshot.envProjects.filter((project) =>
+    project.name.toLocaleLowerCase().includes(needle) ||
+    project.environments.some((environment) =>
+      environment.name.toLocaleLowerCase().includes(needle) ||
+      environment.variables.some((variable) => variable.key.toLocaleLowerCase().includes(needle))),
+  ).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 20);
+  return { credentials, categories, envProjects, recent };
 }

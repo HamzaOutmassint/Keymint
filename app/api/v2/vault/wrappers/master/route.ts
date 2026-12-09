@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { logActivityBestEffort } from "@/server/activity";
 import {
   assertFreshAccountAuthentication,
   assertSameOrigin,
@@ -23,6 +24,7 @@ export async function PUT(request: Request) {
       session.user.id,
       body.masterWrapper,
     );
+    await logActivityBestEffort(request, session.user.id, "SETTINGS_CHANGED");
     return ok({ masterWrapper });
   } catch (error) {
     return handleApiError(error);

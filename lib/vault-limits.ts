@@ -9,3 +9,9 @@ export const MAX_VAULT_RECORDS = 2_500;
 
 /** Keep sync responses comfortably below ordinary proxy response limits. */
 export const VAULT_SYNC_PAGE_SIZE = 500;
+
+/**
+ * The most records that may share one sync sequence. A sync page never splits
+ * a sequence, so every sequence group must fit in one page.
+ */
+export const MAX_RECORDS_PER_SYNC_SEQUENCE = 100;

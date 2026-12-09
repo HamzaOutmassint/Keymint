@@ -1,3 +1,5 @@
+import type { ActiveVaultRecordType, VaultRecordType } from "./record-types";
+
 /** A JSON value accepted by RFC 8785 canonicalization. */
 export type JsonValue =
   | null
@@ -46,8 +48,6 @@ export interface VaultKeyProtectedHeader extends JsonObject {
   wrapRevision: string;
   wrapVersion: 1;
 }
-
-export type VaultRecordType = "credential" | "category" | "vaultSettings" | "vaultActivity" | "tombstone";
 
 /** Legacy (envelope version 1) record AAD, retained byte-for-byte for decrypting older records. */
 export interface VaultRecordProtectedHeaderV1 extends JsonObject {
@@ -124,7 +124,7 @@ export interface VaultPayloadBase extends JsonObject {
   id: string;
   payloadVersion: 1;
   revision: string;
-  type: "credential" | "category" | "vaultSettings" | "vaultActivity";
+  type: ActiveVaultRecordType;
   updatedAt: string;
   value: JsonObject;
 }
@@ -180,16 +180,40 @@ export interface VaultActivityValueV1 extends JsonObject {
   recordId: string | null;
 }
 
+/** One environment variable. `secret` only controls masking in the UI; every value is encrypted. */
+export interface EnvVariableV1 extends JsonObject {
+  key: string;
+  secret: boolean;
+  value: string;
+}
+
+/** One named environment (for example Production) of a project. */
+export interface EnvEnvironmentV1 extends JsonObject {
+  id: string;
+  name: string;
+  variables: EnvVariableV1[];
+}
+
+/** A project's environment variables, grouped by environment, stored as one encrypted record. */
+export interface EnvProjectValueV1 extends JsonObject {
+  environments: EnvEnvironmentV1[];
+  favorite: boolean;
+  name: string;
+  notes: string;
+}
+
 /** Versioned plaintext structures. Every credential field, including metadata, is encrypted. */
 export type CredentialPayloadV1 = VaultPayloadBase & { type: "credential"; value: CredentialValueV1 };
 export type CategoryPayloadV1 = VaultPayloadBase & { type: "category"; value: CategoryValueV1 };
 export type VaultSettingsPayloadV1 = VaultPayloadBase & { type: "vaultSettings"; value: VaultSettingsValueV1 };
 export type VaultActivityPayloadV1 = VaultPayloadBase & { type: "vaultActivity"; value: VaultActivityValueV1 };
+export type EnvProjectPayloadV1 = VaultPayloadBase & { type: "envProject"; value: EnvProjectValueV1 };
 export type ActiveVaultPayloadV1 =
   | CredentialPayloadV1
   | CategoryPayloadV1
   | VaultSettingsPayloadV1
-  | VaultActivityPayloadV1;
+  | VaultActivityPayloadV1
+  | EnvProjectPayloadV1;
 
 /** A deleted V2 record payload. */
 export interface TombstonePayload extends JsonObject {

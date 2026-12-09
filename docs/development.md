@@ -99,6 +99,8 @@ export async function PUT(request: Request) {
 - The server only handles wrappers, opaque encrypted envelopes, revisions, cursors, and mutation IDs. **Do not add plaintext columns or server-side search** for vault content.
 - Encrypt the complete record. Use a fresh AES-GCM nonce for every encryption, and authenticate the canonical protected header as additional data.
 - Record type, versions, revision, owner, vault, and record IDs are protocol invariants. Changing them requires a protocol version change.
+- **Adding a record type** is additive on the wire, but older clients and servers reject records they do not know. Add the type to `VAULT_RECORD_TYPES` in [`lib/vault-crypto/record-types.ts`](../lib/vault-crypto/record-types.ts), give it a strict validator in `validateVaultPayload`, and add a handler to [`features/vault/backup-import.ts`](../features/vault/backup-import.ts); the build fails until you do. Note in the changelog that open tabs must be reloaded, and that the server cannot be rolled back once such records exist.
+- **Adding an activity event** means updating `ACTIVITY_DESCRIPTIONS` in [`server/activity.ts`](../server/activity.ts), the client action list, the `/api/logs/event` schema when browsers send it, and a new migration that redefines the whole `ActivityLog_canonical_event_check` constraint. [`tests/activity-events-contract.test.ts`](../tests/activity-events-contract.test.ts) checks that they agree.
 
 ### Client state
 

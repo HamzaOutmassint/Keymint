@@ -6,10 +6,18 @@ export const DISABLED_AUTH_PATHS = [
   // password confirmation, and full session revocation instead.
   "/change-email",
   "/two-factor/enable",
+  // The setup URI contains the active authenticator seed.
+  "/two-factor/get-totp-uri",
   // The library endpoint requires only an authenticated session. Keymint uses
   // its password-confirmed, owner-scoped endpoint for factor removal instead.
   "/passkey/delete-passkey",
 ] as const;
+
+/**
+ * Header that carries a current authenticator code or recovery code to the
+ * Better Auth routes that weaken or replace two-factor protection.
+ */
+export const SECOND_FACTOR_HEADER = "keymint-second-factor";
 
 export const TRUST_DEVICE_MAX_AGE_SECONDS = 14 * 24 * 60 * 60;
 export const REAUTHENTICATION_MAX_AGE_SECONDS = 5 * 60;

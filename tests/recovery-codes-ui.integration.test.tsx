@@ -54,7 +54,7 @@ beforeEach(() => {
   mocks.saveCredential.mockResolvedValue(undefined);
   mocks.updateCredential.mockResolvedValue(undefined);
   mocks.query = {
-    data: { cursor: "1", envelopes: [], payloads: [], categories: [], credentials: [credential], payloadById: new Map() },
+    data: { cursor: "1", envelopes: [], payloads: [], categories: [], credentials: [credential], envProjects: [], payloadById: new Map(), unreadable: [] },
     isPending: false, isError: false, isFetching: false,
   };
 });

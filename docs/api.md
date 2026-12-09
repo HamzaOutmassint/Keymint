@@ -69,7 +69,7 @@ Sensitive responses are sent with `Cache-Control: no-store`.
 |---|---|---|---|
 | `PATCH` | `/api/profile` | `{ name, image? }` | Updates the profile only. Email cannot be changed here. |
 | `GET` | `/api/logs` | `?q=&page=` | 25 entries per page. The search text is capped at 200 characters. |
-| `POST` | `/api/logs/event` | `{ action: "LOGIN" \| "LOGOUT" }` | 10 requests per minute |
+| `POST` | `/api/logs/event` | `{ action }`, one of the client actions listed in [`app/api/logs/event/route.ts`](../app/api/logs/event/route.ts) | 10 requests per minute. The server stores a fixed description for each action; the request carries no names, keys, or values. Sign-ins, sign-outs and security changes are not accepted here: the server logs them itself. |
 | `GET` | `/api/logs/export` | None | Downloads up to 10,000 entries as JSON |
 
 ## Account security
@@ -77,9 +77,11 @@ Sensitive responses are sent with `Cache-Control: no-store`.
 | Method | Route | Body | Notes |
 |---|---|---|---|
 | `POST` | `/api/security/reauth` | `{ password }` | Confirms the login password and refreshes the session's sign-in time |
-| `POST` | `/api/security/totp/enrollment` | `{ password }` | Starts TOTP enrollment. Returns the URI, recovery codes, and expiry. |
+| `POST` | `/api/security/totp/enrollment` | `{ password, secondFactor? }` | Starts TOTP enrollment. Returns the URI, recovery codes, and expiry. `secondFactor` (a current authenticator code or a recovery code) is required to replace an active authenticator. |
 | `PUT` | `/api/security/totp/enrollment` | `{ code }` | Activates the pending factor and signs out other sessions |
 | `POST` | `/api/security/passkeys/delete` | `{ id, password }` | Deletes a passkey and signs out other sessions |
+| `GET` | `/api/security/sessions` | none | Lists the account's active sessions as `{ id, current, label, ipAddress, lastActiveAt, expiresAt }`, this device first. Needs no recent sign-in and never returns session tokens. |
+| `POST` | `/api/security/sessions/revoke` | `{ id }` | Signs out one other device. The current session cannot be revoked here; use sign-out. 30 requests per minute. |
 | `GET` | `/api/security/email-change/request` | None | Returns the pending email change, if any |
 | `POST` | `/api/security/email-change/request` | `{ newEmail, password }` | Starts an email change and emails the current address. 3 per hour. |
 | `DELETE` | `/api/security/email-change/request` | None | Cancels the pending change |
@@ -154,7 +156,7 @@ A record envelope looks like this:
     "userId": "<session user id>",
     "vaultId": "<uuid v4>",
     "recordId": "<id>",
-    "recordType": "credential | category | vaultSettings | vaultActivity | tombstone",
+    "recordType": "credential | category | vaultSettings | vaultActivity | envProject | tombstone",
     "keyVersion": 1,
     "revision": "1",
     "state": "active | deleted"
@@ -183,12 +185,12 @@ A record envelope looks like this:
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/api/v2/vault/rotation` | Read the current rotation checkpoint |
-| `POST` | `/api/v2/vault/rotation` | Begin or restart a rotation with new wrappers. Needs a recent sign-in. |
+| `POST` | `/api/v2/vault/rotation` | Begin or restart a rotation with new wrappers, `sourceKeyVersion`, and `sourceMasterWrapRevision`. Needs a recent sign-in. |
 | `PUT` | `/api/v2/vault/rotation/records` | Stage up to 100 re-encrypted records. Safe to retry. |
 | `POST` | `/api/v2/vault/rotation/commit` | Swap the records, wrappers, and key version atomically. Needs a recent sign-in. |
 | `DELETE` | `/api/v2/vault/rotation?rotationId=…` | Abort and discard the staged data |
 
-Any normal vault write during a rotation invalidates it, and the commit is then rejected without changing the live key.
+A record write makes the rotation snapshot stale. A Master Password or recovery wrapper change discards the pending rotation. Neither allows an outdated rotation to replace the live vault.
 
 ## Better Auth routes
 
@@ -198,6 +200,12 @@ These are served by the catch-all `/api/auth/[...all]` handler and used through 
 - password reset and login-password change;
 - TOTP and recovery-code challenges, trusted devices, disabling TOTP, and regenerating recovery codes;
 - passkey sign-in, registration, and listing;
-- listing and revoking sessions.
+- signing out all other sessions (the device list and single-device sign-out use Keymint's `/api/security/sessions` routes).
 
 Better Auth's own email-change, TOTP-enable, and passkey-delete endpoints are **disabled**. Keymint's security routes above replace them.
+
+Keymint adds hooks to some of these routes ([`server/security/auth-before-hook.ts`](../server/security/auth-before-hook.ts)):
+
+- `/change-password`, `/two-factor/disable`, `/two-factor/get-totp-uri`, and `/two-factor/generate-backup-codes` count toward the per-account limit of 5 password attempts per 5 minutes.
+- When two-factor authentication is on, `/two-factor/disable`, `/two-factor/generate-backup-codes`, and `/passkey/verify-registration` need a current authenticator code or an unused recovery code in the `keymint-second-factor` request header. Pass it with `fetchOptions: { headers }` on the `authClient` call.
+- Sign-ins, sign-outs, and successful security changes are written to the activity log.

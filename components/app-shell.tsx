@@ -6,6 +6,7 @@ import {
   DashboardSquare01Icon,
   Search01Icon,
   FolderLibraryIcon,
+  CodeFolderIcon,
   Activity01Icon,
   Settings01Icon,
   Add01Icon,
@@ -13,7 +14,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Icon } from "./icons";
 import { Logo } from "./logo";
-import { Button, IconButton, api } from "./ui";
+import { Button, IconButton } from "./ui";
 import { useVaultStore } from "@/features/vault/store";
 import { CredentialFormModal } from "@/features/credentials/credential-form-modal";
 import { CredentialSearchModal } from "@/features/credentials/credential-search-modal";
@@ -21,11 +22,13 @@ import { authClient } from "@/lib/auth-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { clearSensitiveClientState } from "@/features/security/clear-sensitive-client-state";
 import { VaultUnlockGate } from "@/features/vault/unlock-gate";
+import { UnreadableRecordsAlert } from "@/features/vault/unreadable-records-alert";
 
 const nav = [
   { href: "/dashboard", label: "Dashboard", icon: DashboardSquare01Icon },
   { href: "/search", label: "Search", icon: Search01Icon },
   { href: "/categories", label: "Categories", icon: FolderLibraryIcon },
+  { href: "/projects", label: "Projects", icon: CodeFolderIcon },
   { href: "/activity", label: "Activity Logs", icon: Activity01Icon },
   { href: "/settings", label: "Settings", icon: Settings01Icon },
 ];
@@ -62,12 +65,6 @@ export function AppShell({
     if (logoutBusy) return;
     setLogoutBusy(true);
     try {
-      await api("/api/logs/event", {
-        method: "POST",
-        body: JSON.stringify({
-          action: "LOGOUT",
-        }),
-      }).catch(() => undefined);
       await authClient.signOut();
     } finally {
       await clearSensitiveClientState(queryClient);
@@ -144,7 +141,10 @@ export function AppShell({
         </div>
       </header>
       <main className="main-area">
-        <VaultUnlockGate>{children}</VaultUnlockGate>
+        <VaultUnlockGate>
+          <UnreadableRecordsAlert />
+          {children}
+        </VaultUnlockGate>
       </main>
       <button
         className="mobile-create"

@@ -7,6 +7,7 @@ import {
   createVaultRecordProtectedHeader,
   decryptBackup,
   decryptVaultRecord,
+  envelopeFromVaultUnlockMaterial,
   encryptBackup,
   encryptVaultRecord,
   generateRecoveryKey,
@@ -39,6 +40,8 @@ type PendingRecovery = {
 };
 
 type PendingKeyRotation = {
+  sourceKeyVersion: number;
+  sourceMasterWrapRevision: string;
   newVaultKey: Uint8Array;
   masterWrapper: WrappedVaultKeyEnvelope;
   recoveryWrapper: WrappedVaultKeyEnvelope;
@@ -55,6 +58,8 @@ export class VaultCryptoRuntime {
     keyVersion: number;
     masterWrapRevision: string;
     recoveryWrapRevision?: string;
+    /** The current master wrapper, kept to confirm the Master Password before sensitive actions. */
+    masterWrapper?: WrappedVaultKeyEnvelope;
   } | null = null;
   private pendingSetup: PendingSetup | null = null;
   private pendingRecovery: PendingRecovery | null = null;
@@ -94,6 +99,7 @@ export class VaultCryptoRuntime {
         keyVersion: 1,
         masterWrapRevision: "1",
         recoveryWrapRevision: "1",
+        masterWrapper,
       };
       this.pendingSetup = {
         masterWrapper,
@@ -141,7 +147,28 @@ export class VaultCryptoRuntime {
       vaultId: material.wrappedVaultKey.protected.vaultId as string,
       keyVersion: material.wrappedVaultKey.protected.keyVersion as number,
       masterWrapRevision: material.wrappedVaultKey.protected.wrapRevision as string,
+      masterWrapper: envelopeFromVaultUnlockMaterial(material),
     };
+  }
+
+  /**
+   * Confirms the current Master Password by opening the current master wrapper
+   * in this worker. Sensitive actions require it, so someone at an unlocked
+   * browser who knows only the login password cannot replace the vault keys or
+   * export the vault.
+   */
+  async verifyMasterPassword(masterPassword: string): Promise<void> {
+    const { vaultKey, context } = this.requireUnlocked();
+    if (!context.masterWrapper) throw new Error("Lock and unlock the vault, then try again");
+    let opened: Uint8Array | undefined;
+    try {
+      opened = await openMasterVaultKeyWrapper(masterPassword, context.masterWrapper);
+      if (!constantTimeEqual(opened, vaultKey)) throw new AuthenticationError();
+    } catch {
+      throw new Error("The current Master Password is incorrect");
+    } finally {
+      secureErase(opened);
+    }
   }
 
   /** Rewraps the active DEK under a new Master Password without touching record ciphertext. */
@@ -176,6 +203,7 @@ export class VaultCryptoRuntime {
       opened = await openMasterVaultKeyWrapper(masterPassword, wrapper);
       if (!constantTimeEqual(opened, vaultKey)) throw new AuthenticationError();
       context.masterWrapRevision = wrapper.protected.wrapRevision;
+      context.masterWrapper = wrapper;
     } finally {
       secureErase(opened);
     }
@@ -234,6 +262,7 @@ export class VaultCryptoRuntime {
         keyVersion: header.keyVersion,
         masterWrapRevision: masterWrapper.protected.wrapRevision,
         recoveryWrapRevision: recoveryWrapper.protected.wrapRevision,
+        masterWrapper,
       };
       this.pendingRecovery = {
         masterWrapper,
@@ -285,7 +314,8 @@ export class VaultCryptoRuntime {
     this.abortKeyRotation();
     const newVaultKey = generateVaultKey();
     const recovery = await generateRecoveryKey();
-    const targetKeyVersion = context.keyVersion + 1;
+    const { keyVersion: sourceKeyVersion, masterWrapRevision: sourceMasterWrapRevision } = context;
+    const targetKeyVersion = sourceKeyVersion + 1;
     try {
       const [masterWrapper, recoveryWrapper] = await Promise.all([
         createMasterVaultKeyWrapper({
@@ -307,6 +337,7 @@ export class VaultCryptoRuntime {
       ]);
       this.pendingKeyRotation = {
         newVaultKey, masterWrapper, recoveryWrapper,
+        sourceKeyVersion, sourceMasterWrapRevision,
         recoverySecret: recovery.recoverySecret, confirmed: false,
       };
       return { recoveryKey: recovery.formatted, targetKeyVersion };
@@ -318,6 +349,8 @@ export class VaultCryptoRuntime {
 
   /** Verifies the one-time Recovery Key before any rotated ciphertext is staged. */
   async confirmKeyRotation(recoveryKey: string): Promise<{
+    sourceKeyVersion: number;
+    sourceMasterWrapRevision: string;
     masterWrapper: WrappedVaultKeyEnvelope;
     recoveryWrapper: WrappedVaultKeyEnvelope;
   }> {
@@ -330,7 +363,12 @@ export class VaultCryptoRuntime {
       opened = await openRecoveryVaultKeyWrapper(entered, pending.recoveryWrapper);
       if (!constantTimeEqual(opened, pending.newVaultKey)) throw new AuthenticationError();
       pending.confirmed = true;
-      return { masterWrapper: pending.masterWrapper, recoveryWrapper: pending.recoveryWrapper };
+      return {
+        sourceKeyVersion: pending.sourceKeyVersion,
+        sourceMasterWrapRevision: pending.sourceMasterWrapRevision,
+        masterWrapper: pending.masterWrapper,
+        recoveryWrapper: pending.recoveryWrapper,
+      };
     } finally {
       secureErase(entered, opened);
     }
@@ -382,6 +420,7 @@ export class VaultCryptoRuntime {
     context.keyVersion += 1;
     context.masterWrapRevision = "1";
     context.recoveryWrapRevision = "1";
+    context.masterWrapper = pending.masterWrapper;
     this.pendingKeyRotation = null;
   }
 
@@ -408,6 +447,33 @@ export class VaultCryptoRuntime {
       payloads.push(await decryptVaultRecord(vaultKey, record));
     }
     return payloads;
+  }
+
+  /**
+   * Decrypts sync records, setting aside any that fail their routing check or
+   * authentication instead of failing the whole vault. The server cannot forge
+   * a readable record, but anyone holding a session can store an unreadable
+   * one; without this, a single such record would make every unlock fail.
+   */
+  async openRecords(records: VaultRecordEnvelope[]): Promise<{
+    payloads: VaultPayload[];
+    unreadable: Array<{ id: string; revision: string }>;
+  }> {
+    const { vaultKey, context } = this.requireUnlocked();
+    const payloads: VaultPayload[] = [];
+    const unreadable: Array<{ id: string; revision: string }> = [];
+    for (const record of records) {
+      const header = record.protected;
+      try {
+        if (header.ownerId !== context.ownerId || header.vaultId !== context.vaultId || header.keyVersion !== context.keyVersion) {
+          throw new TypeError("Encrypted record belongs to a different vault");
+        }
+        payloads.push(await decryptVaultRecord(vaultKey, record));
+      } catch {
+        unreadable.push({ id: header.recordId, revision: header.revision });
+      }
+    }
+    return { payloads, unreadable };
   }
 
   /** Creates or replaces one complete encrypted payload with a monotonic revision. */

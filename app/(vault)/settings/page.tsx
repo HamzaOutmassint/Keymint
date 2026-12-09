@@ -10,16 +10,18 @@ import {
   Upload01Icon,
   UserIcon,
 } from "@hugeicons/core-free-icons";
-import { Alert, Button, FormField, Modal, api } from "@/components/ui";
+import { Alert, ApiRequestError, Button, FormField, Modal, api } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 import { authClient, useSession } from "@/lib/auth-client";
 import { MAX_IMPORT_CONTENT_BYTES } from "@/lib/import-policy";
-import { canonicalizeJson, MAX_BACKUP_FILE_BYTES, parseBackup, serializeBackup, type CategoryPayloadV1, type CredentialPayloadV1, type VaultPayload, type VaultPayloadBase, type WrappedVaultKeyEnvelope } from "@/lib/vault-crypto";
+import { canonicalizeJson, MAX_BACKUP_FILE_BYTES, parseBackup, serializeBackup, type VaultPayload, type WrappedVaultKeyEnvelope } from "@/lib/vault-crypto";
 import { vaultCryptoClient } from "@/features/vault/crypto-client";
 import { downloadVaultRecoveryMaterial } from "@/features/vault/unlock-client";
 import { useVaultData, useVaultMutations } from "@/features/vault/data";
-import { downloadLocalFile, parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
+import { importBackupPayloads } from "@/features/vault/backup-import";
+import { chunkRecords } from "@/features/vault/record-batches";
+import { credentialFromCsv, downloadLocalFile, parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
 import { credentialSchema } from "@/features/credentials/schemas";
 import { SecurityCenter } from "@/features/settings/security-center";
 import { EmailChangeControl } from "@/features/settings/email-change-control";
@@ -54,7 +56,6 @@ export default function SettingsPage() {
           image: profileImage ?? session.data?.user.image ?? "",
         }),
       });
-      await logClientActivity("SETTINGS_CHANGED");
     },
     onSuccess: async () => {
       toast.success("Settings saved");
@@ -302,11 +303,11 @@ function SettingsDialogs({
           revokeOtherSessions: true,
         });
         if (result.error) throw new Error(result.error.message);
-        await logClientActivity("SETTINGS_CHANGED");
         toast.success("Login password updated");
       } else if (dialog === "master") {
         if ((values.next ?? "").length < 12) throw new Error("Use a Master Password of at least 12 characters");
         if (values.next !== values.confirm) throw new Error("New Master Passwords do not match");
+        await vaultCryptoClient.verifyMasterPassword(values.currentMaster ?? "");
         await api("/api/security/reauth", {
           method: "POST",
           body: JSON.stringify({ password: values.accountPassword ?? "" }),
@@ -324,14 +325,20 @@ function SettingsDialogs({
           throw new Error("Stored Master Password wrapper did not match the local change");
         }
         await vaultCryptoClient.adoptMasterRewrap(values.next, stored.masterWrapper);
-        await logClientActivity("SETTINGS_CHANGED");
         localStorage.setItem("keymint-vault-wrapper-change", crypto.randomUUID());
         toast.success("Master Password updated; credential ciphertext was not changed");
       } else if (dialog === "rotate") {
         if (!vault.data) throw new Error("Unlock and synchronize the vault before rotating its key");
+        if (vault.data.unreadable.length) {
+          throw new Error("Remove the damaged items shown at the top of the page before rotating the Vault Key");
+        }
         if (!rotationRecoveryKey) {
           if ((values.next ?? "").length < 12) throw new Error("Use a Master Password of at least 12 characters");
           if (values.next !== values.confirm) throw new Error("New Master Passwords do not match");
+          // Rotation retires a key that may be exposed. Keeping the same Master
+          // Password would let a restored old wrapper open with it again.
+          if (values.next === values.currentMaster) throw new Error("Choose a new Master Password that differs from the current one");
+          await vaultCryptoClient.verifyMasterPassword(values.currentMaster ?? "");
           await api("/api/security/reauth", {
             method: "POST",
             body: JSON.stringify({ password: values.accountPassword ?? "" }),
@@ -355,9 +362,11 @@ function SettingsDialogs({
           });
           setRotationId(nextRotationId);
         }
-        for (let index = 0; index < vault.data.envelopes.length; index += 100) {
+        // Batches are bounded by size as well as count, so large records
+        // (for example environment projects) stay under the request cap.
+        for (const batch of chunkRecords(vault.data.envelopes.map((envelope) => ({ envelope })))) {
           const records = await vaultCryptoClient.rotateRecordEnvelopes(
-            vault.data.envelopes.slice(index, index + 100),
+            batch.map((item) => item.envelope),
           );
           await api("/api/v2/vault/rotation/records", {
             method: "PUT",
@@ -375,13 +384,13 @@ function SettingsDialogs({
           body: JSON.stringify({ rotationId: nextRotationId }),
         });
         await vaultCryptoClient.adoptKeyRotation();
-        await logClientActivity("SETTINGS_CHANGED");
         localStorage.setItem("keymint-vault-wrapper-change", crypto.randomUUID());
         toast.success("Vault Key rotated and every record re-encrypted");
         window.location.reload();
         return;
       } else if (dialog === "export") {
         if (!vault.data) throw new Error("Unlock and synchronize the vault before exporting");
+        await vaultCryptoClient.verifyMasterPassword(values.currentMaster ?? "");
         const stamp = new Date().toISOString().slice(0, 10);
         if (values.format === "csv") {
           downloadLocalFile(serializeCredentialCsv(vault.data.credentials), "text/csv;charset=utf-8", `keymint-${stamp}.csv`);
@@ -432,11 +441,15 @@ function SettingsDialogs({
             const existingId = knownCredentials.get(signature);
             if (existingId && values.strategy === "skip") continue;
             const now = new Date().toISOString();
-            const saved = await vaultMutations.saveCredential({
-              categoryId, email: parsed.email ?? "", favorite: parsed.favorite, lastViewedAt: null,
-              name: parsed.name, notes: parsed.notes ?? "", password: parsed.password,
-              passwordUpdatedAt: now, username: parsed.username, website: parsed.website ?? "",
-            }, existingId);
+            const fields = {
+              email: parsed.email ?? "", favorite: parsed.favorite, name: parsed.name, notes: parsed.notes ?? "",
+              password: parsed.password, username: parsed.username, website: parsed.website ?? "",
+            };
+            // Replacing merges into the latest stored value, so recovery codes
+            // and other fields CSV cannot carry survive the import.
+            const saved = existingId
+              ? await vaultMutations.updateCredential(existingId, (current) => credentialFromCsv(fields, categoryId, now, current))
+              : await vaultMutations.saveCredential(credentialFromCsv(fields, categoryId, now));
             knownCredentials.set(signature, saved.id);
           }
         } else {
@@ -453,45 +466,24 @@ function SettingsDialogs({
             }
             payloads = await vaultCryptoClient.openBackup(parsedBackup, { type: "passphrase", passphrase: values.passphrase ?? "" });
           }
-          const categoryMap = new Map<string, string>();
-          const recordMap = new Map<string, string>();
-          for (const payload of payloads.filter((item): item is CategoryPayloadV1 => item.type === "category")) {
-            const existing = vault.data.categories.find((item) => item.name.toLocaleLowerCase() === payload.value.name.toLocaleLowerCase());
-            const saved = existing ?? await vaultMutations.saveCategory(payload.value);
-            categoryMap.set(payload.id, saved.id);
-            recordMap.set(payload.id, saved.id);
-          }
-          for (const payload of payloads.filter((item): item is CredentialPayloadV1 => item.type === "credential")) {
-            const existing = vault.data.credentials.find((item) =>
-              item.name.toLocaleLowerCase() === payload.value.name.toLocaleLowerCase() &&
-              item.username.toLocaleLowerCase() === payload.value.username.toLocaleLowerCase());
-            if (existing && values.strategy === "skip") {
-              recordMap.set(payload.id, existing.id);
-              continue;
-            }
-            const saved = await vaultMutations.saveCredential({
-              ...payload.value,
-              categoryId: payload.value.categoryId ? categoryMap.get(payload.value.categoryId) ?? null : null,
-            }, existing?.id);
-            recordMap.set(payload.id, saved.id);
-          }
-          for (const payload of payloads.filter((item): item is VaultPayloadBase => item.type === "vaultSettings" || item.type === "vaultActivity")) {
-            const existing = payload.type === "vaultSettings"
-              ? vault.data.payloads.find((item) => item.type === "vaultSettings")
-              : undefined;
-            if (existing && values.strategy === "skip") continue;
-            const value = payload.type === "vaultActivity"
-              ? { ...payload.value, recordId: typeof payload.value.recordId === "string" ? recordMap.get(payload.value.recordId) ?? null : null }
-              : payload.value;
-            await vaultMutations.saveRecord(payload.type, value, existing?.id);
-          }
+          await importBackupPayloads(payloads, {
+            snapshot: vault.data,
+            strategy: values.strategy === "skip" ? "skip" : "overwrite",
+            mutations: vaultMutations,
+          });
         }
         await logClientActivity("VAULT_IMPORTED");
         toast.success("Vault import encrypted and stored");
       }
       finish();
     } catch (error) {
-      toast.error((error as Error).message);
+      if (dialog === "rotate" && rotationRecoveryKey && error instanceof ApiRequestError &&
+          [404, 409].includes(error.status)) {
+        finish();
+        toast.error("Rotation is no longer available. Reload and check the current vault before relying on the new Recovery Key.");
+      } else {
+        toast.error((error as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -546,6 +538,21 @@ function SettingsDialogs({
             autoFocus
             onChange={(value) => setValues({ ...values, current: value })}
           />}
+          {dialog === "master" && (
+            <>
+              <PasswordField
+                id="current-master-password-for-master-change"
+                label="Current Master Password"
+                onChange={(value) => setValues({ ...values, currentMaster: value })}
+                autoFocus
+              />
+              <PasswordField
+                id="confirm-login-password-for-master-change"
+                label="Current Login Password"
+                onChange={(value) => setValues({ ...values, accountPassword: value })}
+              />
+            </>
+          )}
           <PasswordField
             id="new-password"
             label={
@@ -555,12 +562,6 @@ function SettingsDialogs({
           />
           {dialog === "master" && (
             <>
-              <PasswordField
-                id="confirm-login-password-for-master-change"
-                label="Current Login Password"
-                onChange={(value) => setValues({ ...values, accountPassword: value })}
-                autoFocus
-              />
               <PasswordField
                 id="confirm-new-master-password"
                 label="Confirm new Master Password"
@@ -592,10 +593,15 @@ function SettingsDialogs({
                 This creates a new Vault Key, re-encrypts every record locally, and retires the old key. Keep this page open until it finishes.
               </Alert>
               <PasswordField
+                id="rotation-current-master-password"
+                label="Current Master Password"
+                onChange={(value) => setValues({ ...values, currentMaster: value })}
+                autoFocus
+              />
+              <PasswordField
                 id="rotation-login-password"
                 label="Current Login Password"
                 onChange={(value) => setValues({ ...values, accountPassword: value })}
-                autoFocus
               />
               <PasswordField
                 id="rotation-master-password"
@@ -664,13 +670,18 @@ function SettingsDialogs({
           {values.format === "csv" && (
             <Alert variant="danger">
               CSV exports decrypted data. Store it securely and delete it when
-              you are finished. CSV does not include saved recovery codes; use an
-              encrypted backup to keep them.
+              you are finished. CSV does not include saved recovery codes or
+              environment projects; use an encrypted backup to keep them.
             </Alert>
           )}
           {values.format === "json" && (
             <PasswordField id="export-passphrase" label="Backup passphrase" onChange={(passphrase) => setValues({ ...values, passphrase })} />
           )}
+          <PasswordField
+            id="export-current-master-password"
+            label="Current Master Password"
+            onChange={(currentMaster) => setValues({ ...values, currentMaster })}
+          />
           {values.format === "recovery" && (
             <FormField label="Recovery Key" htmlFor="export-recovery-key" description="The key is verified against this vault before the backup is created.">
               <textarea
@@ -757,8 +768,8 @@ function SettingsDialogs({
                 setValues({ ...values, strategy: event.target.value })
               }
             >
-              <option value="skip">Skip existing credentials</option>
-              <option value="replace">Replace existing credentials</option>
+              <option value="skip">Skip existing items</option>
+              <option value="replace">Replace existing items</option>
             </select>
           </FormField>
         </>

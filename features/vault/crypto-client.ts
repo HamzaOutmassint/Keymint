@@ -93,6 +93,8 @@ export class VaultCryptoClient {
 
   confirmKeyRotation(recoveryKey: string) {
     return this.request<{
+      sourceKeyVersion: number;
+      sourceMasterWrapRevision: string;
       masterWrapper: WrappedVaultKeyEnvelope;
       recoveryWrapper: WrappedVaultKeyEnvelope;
     }>("confirmKeyRotation", { recoveryKey });
@@ -114,6 +116,14 @@ export class VaultCryptoClient {
 
   decryptRecords(records: VaultRecordEnvelope[]) {
     return this.request<VaultPayload[]>("decryptRecords", records);
+  }
+
+  verifyMasterPassword(masterPassword: string) {
+    return this.request<{ verified: true }>("verifyMasterPassword", { masterPassword });
+  }
+
+  openRecords(records: VaultRecordEnvelope[]) {
+    return this.request<{ payloads: VaultPayload[]; unreadable: Array<{ id: string; revision: string }> }>("openRecords", records);
   }
 
   encryptRecord(payload: { current?: VaultPayloadBase; id?: string; type: VaultPayloadBase["type"]; value: JsonObject; now: string }) {

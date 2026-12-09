@@ -6,6 +6,7 @@ import { contentSecurityPolicy } from "@/lib/security-policy";
 const protectedPaths = [
   "/dashboard",
   "/categories",
+  "/projects",
   "/search",
   "/activity",
   "/settings",

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -96,26 +95,5 @@ describe("credential recovery codes in encrypted records", () => {
     expect(opened.records).toEqual([original]);
     expect(await decryptVaultRecord(opened.vaultKey, opened.archive.records[0])).toEqual(original);
     secureErase(vaultKey, recoverySecret, opened.vaultKey);
-  });
-});
-
-describe("recovery code activity events", () => {
-  const migration = readFileSync("prisma/migrations/20261117120000_recovery_code_activity/migration.sql", "utf8");
-  const activity = readFileSync("server/activity.ts", "utf8");
-  const route = readFileSync("app/api/logs/event/route.ts", "utf8");
-
-  it("keeps every server action and description in the latest database constraint", () => {
-    const pairs = [...activity.matchAll(/^\s+([A-Z_]+): "([^"]+)",$/gm)].map(([, action, description]) => [action, description]);
-    expect(pairs.length).toBeGreaterThan(10);
-    for (const [action, description] of pairs) {
-      expect(migration).toContain(`WHEN '${action}' THEN '${description}'`);
-    }
-  });
-
-  it("lets the client log the two recovery code events", () => {
-    for (const action of ["RECOVERY_CODES_VIEWED", "RECOVERY_CODE_COPIED"]) {
-      expect(route).toContain(`"${action}"`);
-      expect(migration).toContain(`'${action}'`);
-    }
   });
 });

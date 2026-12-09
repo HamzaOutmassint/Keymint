@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   Alert02Icon,
+  CodeFolderIcon,
   Folder01Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
@@ -16,15 +17,16 @@ import { KeyMintLoader } from "@/components/ui/keymint-loader";
 import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 import { CredentialRow } from "@/features/credentials/credential-row";
-import type { Category, Credential } from "@/types/vault";
+import type { Category, Credential, EnvProject } from "@/types/vault";
 import { searchVault, useVaultData } from "@/features/vault/data";
 
 type Results = {
   credentials: Credential[];
   categories: Category[];
+  envProjects: EnvProject[];
   recent: Credential[];
 };
-type SearchTab = "all" | "passwords" | "folders";
+type SearchTab = "all" | "passwords" | "folders" | "projects";
 
 export default function SearchPage() {
   const [search, setSearch] = useState("");
@@ -40,11 +42,12 @@ export default function SearchPage() {
     [query.data, debounced],
   );
   const hasResults =
-    !!data && (data.credentials.length > 0 || data.categories.length > 0);
+    !!data && (data.credentials.length > 0 || data.categories.length > 0 || data.envProjects.length > 0);
   const hasVisibleResults =
     !!data &&
     (((tab === "all" || tab === "passwords") && data.credentials.length > 0) ||
-      ((tab === "all" || tab === "folders") && data.categories.length > 0));
+      ((tab === "all" || tab === "folders") && data.categories.length > 0) ||
+      ((tab === "all" || tab === "projects") && data.envProjects.length > 0));
 
   return (
     <div
@@ -62,7 +65,7 @@ export default function SearchPage() {
             autoFocus
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search by name, website, email, notes, or folder"
+            placeholder="Search by name, website, email, notes, folder, or variable name"
           />
         </div>
       </div>
@@ -84,7 +87,7 @@ export default function SearchPage() {
           role="tablist"
           aria-label="Search result type"
         >
-          {(["all", "passwords", "folders"] as SearchTab[]).map((item) => (
+          {(["all", "passwords", "folders", "projects"] as SearchTab[]).map((item) => (
             <button
               key={item}
               id={`search-tab-${item}`}
@@ -176,6 +179,35 @@ export default function SearchPage() {
                         <span className="credential-user">
                           {category._count.credentials} credential
                           {category._count.credentials === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+          {(tab === "all" || tab === "projects") &&
+            !!data?.envProjects.length && (
+              <section>
+                <div className="section-heading">
+                  <h2>Projects</h2>
+                  <span>{data.envProjects.length} found · values are never searched</span>
+                </div>
+                <div className="category-grid">
+                  {data.envProjects.map((project) => (
+                    <Link
+                      key={project.id}
+                      className="card category-result"
+                      href={`/projects#p=${encodeURIComponent(project.id)}`}
+                    >
+                      <span className="icon-tile">
+                        <Icon icon={CodeFolderIcon} size={19} />
+                      </span>
+                      <div>
+                        <strong>{project.name}</strong>
+                        <span className="credential-user">
+                          {project.variableCount} variable
+                          {project.variableCount === 1 ? "" : "s"}
                         </span>
                       </div>
                     </Link>

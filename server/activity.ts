@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getIP } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { trustedProxyIpPolicy } from "@/lib/security-policy";
+import { describeUserAgent } from "@/lib/user-agent";
 import { enforceUserActivityRetention } from "@/server/retention";
 
 export const ACTIVITY_DESCRIPTIONS = {
@@ -22,6 +23,13 @@ export const ACTIVITY_DESCRIPTIONS = {
   EMAIL_CHANGE_CANCELLED: "Cancelled a pending account email change.",
   VAULT_EXPORTED: "Exported the encrypted vault.",
   VAULT_IMPORTED: "Imported an encrypted vault.",
+  ENV_PROJECT_CREATED: "Created an environment project.",
+  ENV_PROJECT_UPDATED: "Updated an environment project.",
+  ENV_PROJECT_DELETED: "Deleted an environment project.",
+  ENV_VALUE_REVEALED: "Revealed an environment variable value.",
+  ENV_VALUE_COPIED: "Copied an environment variable value.",
+  ENV_FILE_COPIED: "Copied an environment as a .env file.",
+  ENV_FILE_IMPORTED: "Imported variables from a .env file.",
 } as const;
 
 export type ActivityAction = keyof typeof ACTIVITY_DESCRIPTIONS;
@@ -46,38 +54,21 @@ function coarseNetwork(ip: string | null) {
   return "Unavailable";
 }
 
-function clientInfo(request: Request) {
-  const ua = request.headers.get("user-agent") ?? "Unknown";
-  const browser = /Edg\//.test(ua)
-    ? "Edge"
-    : /Firefox\//.test(ua)
-      ? "Firefox"
-      : /Chrome\//.test(ua)
-        ? "Chrome"
-        : /Safari\//.test(ua)
-          ? "Safari"
-          : "Unknown";
-  const os = /Windows/.test(ua)
-    ? "Windows"
-    : /Mac OS/.test(ua)
-      ? "macOS"
-      : /Android/.test(ua)
-        ? "Android"
-        : /iPhone|iPad/.test(ua)
-          ? "iOS"
-          : /Linux/.test(ua)
-            ? "Linux"
-            : "Unknown";
-  const device = /Mobile|Android|iPhone/.test(ua) ? "Mobile" : "Desktop";
+/** Accepts a request or bare headers (Better Auth hooks expose only headers). */
+export type ActivitySource = Request | Headers;
+
+function clientInfo(source: ActivitySource) {
+  const headers = source instanceof Headers ? source : source.headers;
+  const { browser, os, device } = describeUserAgent(headers.get("user-agent"));
   const proxyPolicy = trustedProxyIpPolicy();
-  const ip = coarseNetwork(getIP(request, {
+  const ip = coarseNetwork(getIP(headers, {
     advanced: { ipAddress: { ...proxyPolicy, ipv6Subnet: 48 } },
   } as BetterAuthOptions));
   return { browser, os, device, ip };
 }
 
 export function activityRecordData(
-  request: Request,
+  request: ActivitySource,
   userId: string,
   action: ActivityAction,
 ) {
@@ -90,7 +81,7 @@ export function activityRecordData(
 }
 
 export async function logActivity(
-  request: Request,
+  request: ActivitySource,
   userId: string,
   action: ActivityAction,
 ) {
@@ -98,4 +89,20 @@ export async function logActivity(
   await prisma.activityLog.create({
     data: activityRecordData(request, userId, action),
   });
+}
+
+/**
+ * For logging that follows a completed change (sign-in, sign-out, security
+ * settings): a failed log write must not turn that success into an error.
+ */
+export async function logActivityBestEffort(
+  request: ActivitySource,
+  userId: string,
+  action: ActivityAction,
+) {
+  try {
+    await logActivity(request, userId, action);
+  } catch {
+    console.error(JSON.stringify({ event: "activity-log-failed", action }));
+  }
 }

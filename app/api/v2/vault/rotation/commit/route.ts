@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { logActivityBestEffort } from "@/server/activity";
 import {
   assertFreshAccountAuthentication,
   assertSameOrigin,
@@ -19,7 +20,9 @@ export async function POST(request: Request) {
     const session = await requireSession(request);
     assertFreshAccountAuthentication(session);
     const { rotationId } = await parseJson(request, schema, 1_024);
-    return ok(await commitVaultKeyRotation(session.user.id, rotationId));
+    const result = await commitVaultKeyRotation(session.user.id, rotationId);
+    await logActivityBestEffort(request, session.user.id, "SETTINGS_CHANGED");
+    return ok(result);
   } catch (error) {
     return handleApiError(error);
   }

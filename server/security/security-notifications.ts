@@ -9,7 +9,8 @@ export type SecurityNotification =
   | "recovery-code-used"
   | "passkey-added"
   | "passkey-removed"
-  | "sessions-revoked";
+  | "sessions-revoked"
+  | "password-changed";
 
 const copy: Record<SecurityNotification, { subject: string; summary: string }> = {
   "totp-enabled": { subject: "Authenticator protection enabled", summary: "An authenticator app was added to your Keymint account." },
@@ -20,6 +21,7 @@ const copy: Record<SecurityNotification, { subject: string; summary: string }> =
   "passkey-added": { subject: "Passkey added", summary: "A new passkey was added to your Keymint account." },
   "passkey-removed": { subject: "Passkey removed", summary: "A passkey was removed from your Keymint account." },
   "sessions-revoked": { subject: "Sessions revoked", summary: "One or more signed-in devices were removed from your Keymint account." },
+  "password-changed": { subject: "Login password changed", summary: "The login password for your Keymint account was changed. Your Master Password and vault are unchanged." },
 };
 
 /** Notifications are best-effort: an email outage must not roll back a security change. */

@@ -1,6 +1,5 @@
-import { betterAuth } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
-import { APIError } from "better-auth/api";
+import { betterAuth, type BetterAuthPlugin } from "better-auth";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
@@ -17,16 +16,39 @@ import {
   TRUST_DEVICE_MAX_AGE_SECONDS,
   trustedProxyIpPolicy,
 } from "@/lib/security-policy";
+import { revokeVerificationStateAfterPasswordReset } from "@/server/security/auth-lifecycle";
 import {
-  revokeUserAccessAfterTwoFactorChange,
-  revokeVerificationStateAfterPasswordReset,
-} from "@/server/security/auth-lifecycle";
+  handleAuthAfterHook,
+  handleSignInAfterHook,
+  SIGN_IN_PATHS,
+  type AuthAfterHookContext,
+} from "@/server/security/auth-after-hook";
+import { handleAuthBeforeHook } from "@/server/security/auth-before-hook";
 import { resolveServerSecurityEnvironment } from "@/lib/server-env";
 import { reserveTotpStep } from "@/server/security/totp";
-import { notifySecurityChange } from "@/server/security/security-notifications";
 import { assertPasskeyUserVerified } from "@/server/security/passkeys";
 
 const securityEnvironment = resolveServerSecurityEnvironment();
+
+/**
+ * Logs completed sign-ins on the server. Plugin hooks run after the user
+ * hooks, in plugin order, so listing this after twoFactor() lets it see
+ * whether a password sign-in became a pending second-factor challenge.
+ */
+const signInActivity = {
+  id: "keymint-sign-in-activity",
+  hooks: {
+    after: [
+      {
+        matcher: (context) => SIGN_IN_PATHS.has(context.path ?? ""),
+        handler: createAuthMiddleware(async (context) => {
+          await handleSignInAfterHook(context as unknown as AuthAfterHookContext);
+        }),
+      },
+    ],
+  },
+} satisfies BetterAuthPlugin;
+
 export const auth = betterAuth({
   appName: "Keymint",
   secret: securityEnvironment.authSecret,
@@ -100,7 +122,19 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (context) => {
-      if (context.path !== "/two-factor/verify-totp") return;
+      if (context.path !== "/two-factor/verify-totp") {
+        await handleAuthBeforeHook({
+          path: context.path,
+          body: context.body,
+          headers: context.headers,
+          loadSession: () =>
+            getSessionFromCtx(context, {
+              disableCookieCache: true,
+              disableRefresh: true,
+            }),
+        });
+        return;
+      }
       // Enrollment uses Keymint's pending-factor endpoint. This hook applies to
       // sign-in challenges only and claims a matching step before session issue.
       if (context.context.session) return;
@@ -125,38 +159,7 @@ export const auth = betterAuth({
       }
     }),
     after: createAuthMiddleware(async (context) => {
-      const authenticatedSession = context.context.session;
-      if (authenticatedSession) {
-        const events = {
-          "/two-factor/disable": "totp-disabled",
-          "/two-factor/generate-backup-codes": "recovery-codes-regenerated",
-          "/passkey/verify-registration": "passkey-added",
-        } as const;
-        const event = events[context.path as keyof typeof events];
-        if (event) {
-          await revokeUserAccessAfterTwoFactorChange(
-            authenticatedSession.user.id,
-            authenticatedSession.session.token,
-          );
-          notifySecurityChange(authenticatedSession.user.id, event);
-        }
-        if (
-          context.path === "/revoke-session" ||
-          context.path === "/revoke-other-sessions" ||
-          context.path === "/revoke-sessions"
-        ) {
-          notifySecurityChange(authenticatedSession.user.id, "sessions-revoked");
-        }
-      }
-
-      if (context.path === "/two-factor/verify-backup-code") {
-        const returned = context.context.returned as
-          | { user?: { id?: string } }
-          | undefined;
-        if (returned?.user?.id) {
-          notifySecurityChange(returned.user.id, "recovery-code-used");
-        }
-      }
+      await handleAuthAfterHook(context as unknown as AuthAfterHookContext);
     }),
   },
   plugins: [
@@ -189,6 +192,7 @@ export const auth = betterAuth({
         },
       },
     }),
+    signInActivity,
     nextCookies(),
   ],
 });

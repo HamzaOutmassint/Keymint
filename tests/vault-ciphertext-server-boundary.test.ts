@@ -33,6 +33,17 @@ describe("ciphertext-only server boundary", () => {
     expect(client).not.toMatch(/\/api\/(credentials|categories|dashboard|search)/);
   });
 
+  it("stores environment projects as opaque records with no dedicated route", () => {
+    expect(existsSync("app/api/projects")).toBe(false);
+    expect(existsSync("app/api/env-projects")).toBe(false);
+    // The selected project lives in the URL fragment, never in a path segment the server sees.
+    expect(existsSync("app/(vault)/projects/[id]")).toBe(false);
+    const storage = readFileSync("server/vault-record-storage.ts", "utf8");
+    expect(storage).not.toMatch(/envProject|environments|variables/);
+    const route = readFileSync("app/api/logs/event/route.ts", "utf8");
+    expect(route).not.toMatch(/projectName|variableKey|metadata/);
+  });
+
   it("keeps import and export local to the unlocked browser", () => {
     const settings = readFileSync("app/(vault)/settings/page.tsx", "utf8");
     expect(settings).toContain("vaultCryptoClient.exportBackup");

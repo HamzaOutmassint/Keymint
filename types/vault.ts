@@ -1,4 +1,4 @@
-import type { RecoveryCodeSetV1 } from "@/lib/vault-crypto";
+import type { EnvEnvironmentV1, RecoveryCodeSetV1 } from "@/lib/vault-crypto";
 
 export type Category = {
   id: string;
@@ -28,6 +28,17 @@ export type Credential = {
   /** Third-party 2FA recovery codes; decrypted client memory only, like `password`. */
   recoveryCodes?: RecoveryCodeSetV1 | null;
   category?: Pick<Category, "id" | "name" | "color" | "icon"> | null;
+};
+/** A project's environment variables. Values exist only in unlocked, decrypted client memory. */
+export type EnvProject = {
+  id: string;
+  name: string;
+  notes: string;
+  favorite: boolean;
+  environments: EnvEnvironmentV1[];
+  variableCount: number;
+  createdAt: string;
+  updatedAt: string;
 };
 export type Activity = {
   id: string;

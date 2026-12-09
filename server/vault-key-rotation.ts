@@ -1,9 +1,10 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { MAX_VAULT_RECORDS } from "@/lib/vault-limits";
+import { MAX_RECORDS_PER_SYNC_SEQUENCE, MAX_VAULT_RECORDS } from "@/lib/vault-limits";
 import type { WrappedVaultKeyEnvelope } from "@/lib/vault-crypto";
 import { ApiError } from "@/server/http";
 import {
+  lockVaultForWrite,
   recordCreateData,
   validateMutationRecord,
   validateRotationWrapper,
@@ -11,6 +12,19 @@ import {
 } from "@/server/v2-vault";
 
 type RotationRecord = { expectedRevision: string; envelope: unknown };
+
+/**
+ * Sync sequences for the records a rotation commit rewrites, in groups of at
+ * most MAX_RECORDS_PER_SYNC_SEQUENCE. One shared sequence for a large vault
+ * would exceed a sync page and make the vault impossible to load.
+ */
+export function rotationSyncSequences(recordCount: number, snapshotSequence: number) {
+  const groups = Math.max(1, Math.ceil(recordCount / MAX_RECORDS_PER_SYNC_SEQUENCE));
+  return {
+    sequenceAt: (index: number) => snapshotSequence + 1 + Math.floor(index / MAX_RECORDS_PER_SYNC_SEQUENCE),
+    finalSequence: snapshotSequence + groups,
+  };
+}
 
 function nextRevision(value: string) {
   try {
@@ -23,15 +37,26 @@ function nextRevision(value: string) {
 export async function beginVaultKeyRotation(options: {
   userId: string;
   rotationId: string;
+  sourceKeyVersion: number;
+  sourceMasterWrapRevision: string;
   masterWrapper: unknown;
   recoveryWrapper: unknown;
 }) {
   return prisma.$transaction(async (tx) => {
-    const vault = await tx.vault.findUnique({
-      where: { userId: options.userId, protocolVersion: 2 },
-      select: { id: true, currentKeyVersion: true, syncSequence: true },
+    const vault = await lockVaultForWrite(tx, options.userId);
+    const sourceMaster = await tx.vaultKeyEnvelope.findUnique({
+      where: {
+        vaultId_keyVersion_purpose: {
+          vaultId: vault.id, keyVersion: vault.currentKeyVersion, purpose: "master",
+        },
+        ownerId: options.userId,
+      },
+      select: { wrapRevision: true },
     });
-    if (!vault) throw new ApiError(409, "Vault setup is required");
+    if (vault.currentKeyVersion !== options.sourceKeyVersion ||
+        sourceMaster?.wrapRevision !== options.sourceMasterWrapRevision) {
+      throw new ApiError(409, "Vault unlock material changed; restart the rotation");
+    }
     const targetKeyVersion = vault.currentKeyVersion + 1;
     const master = validateRotationWrapper(
       options.masterWrapper, options.userId, "master", vault.id, targetKeyVersion,
@@ -82,9 +107,12 @@ export async function getVaultKeyRotation(userId: string) {
   } : null;
 }
 
-export async function abortVaultKeyRotation(userId: string) {
-  await prisma.vaultKeyRotation.deleteMany({ where: { ownerId: userId } });
-  return { aborted: true };
+export async function abortVaultKeyRotation(userId: string, rotationId: string) {
+  return prisma.$transaction(async (tx) => {
+    const vault = await lockVaultForWrite(tx, userId);
+    await tx.vaultKeyRotation.deleteMany({ where: { id: rotationId, vaultId: vault.id, ownerId: userId } });
+    return { aborted: true };
+  });
 }
 
 export async function stageVaultKeyRotationRecords(options: {
@@ -93,19 +121,16 @@ export async function stageVaultKeyRotationRecords(options: {
   records: RotationRecord[];
 }) {
   return prisma.$transaction(async (tx) => {
+    const vault = await lockVaultForWrite(tx, options.userId);
     const rotation = await tx.vaultKeyRotation.findUnique({
-      where: { id: options.rotationId, ownerId: options.userId },
+      where: { id: options.rotationId, vaultId: vault.id, ownerId: options.userId },
       select: {
         id: true, vaultId: true, ownerId: true, sourceKeyVersion: true,
         targetKeyVersion: true, snapshotSequence: true, expectedRecordCount: true,
       },
     });
     if (!rotation) throw new ApiError(404, "Vault Key rotation was not found");
-    const vault = await tx.vault.findUnique({
-      where: { id: rotation.vaultId, userId: options.userId },
-      select: { currentKeyVersion: true, syncSequence: true },
-    });
-    if (!vault || vault.currentKeyVersion !== rotation.sourceKeyVersion || vault.syncSequence !== rotation.snapshotSequence) {
+    if (vault.currentKeyVersion !== rotation.sourceKeyVersion || vault.syncSequence !== rotation.snapshotSequence) {
       throw new ApiError(409, "Vault changed during key rotation; restart the rotation");
     }
     const submitted = options.records.map((item) => ({
@@ -153,14 +178,16 @@ export async function stageVaultKeyRotationRecords(options: {
 
 export async function commitVaultKeyRotation(userId: string, rotationId: string) {
   return prisma.$transaction(async (tx) => {
+    const vault = await lockVaultForWrite(tx, userId);
     const rotation = await tx.vaultKeyRotation.findUnique({
-      where: { id: rotationId, ownerId: userId },
+      where: { id: rotationId, vaultId: vault.id, ownerId: userId },
       include: { records: true },
     });
     if (!rotation) throw new ApiError(404, "Vault Key rotation was not found");
     if (rotation.records.length !== rotation.expectedRecordCount) {
       throw new ApiError(409, "Vault Key rotation is not fully staged");
     }
+    const sequences = rotationSyncSequences(rotation.records.length, rotation.snapshotSequence);
     const advanced = await tx.vault.updateMany({
       where: {
         id: rotation.vaultId,
@@ -170,15 +197,14 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
       },
       data: {
         currentKeyVersion: rotation.targetKeyVersion,
-        syncSequence: { increment: 1 },
+        syncSequence: sequences.finalSequence,
       },
     });
     if (advanced.count !== 1) throw new ApiError(409, "Vault changed during key rotation; restart the rotation");
-    const syncSequence = rotation.snapshotSequence + 1;
     await tx.vaultRecord.deleteMany({ where: { vaultId: rotation.vaultId, ownerId: userId } });
     if (rotation.records.length) {
       await tx.vaultRecord.createMany({
-        data: rotation.records.map((record) => ({
+        data: rotation.records.map((record, index) => ({
           vaultId: record.vaultId,
           ownerId: record.ownerId,
           recordId: record.recordId,
@@ -191,7 +217,7 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
           protected: record.protected as Prisma.InputJsonValue,
           nonce: record.nonce,
           ciphertext: record.ciphertext,
-          syncSequence,
+          syncSequence: sequences.sequenceAt(index),
         })),
       });
     }
@@ -211,6 +237,6 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
     await tx.vaultKeyEnvelope.createMany({ data: [wrapperCreateData(master), wrapperCreateData(recovery)] });
     await tx.vaultMutation.deleteMany({ where: { vaultId: rotation.vaultId, ownerId: userId } });
     await tx.vaultKeyRotation.delete({ where: { id: rotation.id } });
-    return { rotated: true, keyVersion: rotation.targetKeyVersion, cursor: String(syncSequence) };
+    return { rotated: true, keyVersion: rotation.targetKeyVersion, cursor: String(sequences.finalSequence) };
   });
 }

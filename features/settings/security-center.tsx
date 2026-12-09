@@ -14,7 +14,8 @@ import {
 import { Icon } from "@/components/icons";
 import { Alert, Button, FormField, Modal, api } from "@/components/ui";
 import { authClient, useSession } from "@/lib/auth-client";
-import { logClientActivity } from "@/features/activity/log-client";
+import { SECOND_FACTOR_HEADER } from "@/lib/security-policy";
+import type { AccountSession } from "@/server/security/account-sessions";
 
 type Dialog =
   | null
@@ -39,41 +40,17 @@ type PasskeyRecord = {
   createdAt: Date | string;
 };
 
-type SessionRecord = {
-  id: string;
-  token: string;
-  ipAddress?: string | null;
-  userAgent?: string | null;
-  createdAt: Date | string;
-};
+function dateTimeLabel(value: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
 
 function dateLabel(value: Date | string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(
     new Date(value),
   );
-}
-
-function deviceLabel(userAgent?: string | null) {
-  if (!userAgent) return "Unknown device";
-  const browser = /Edg\//.test(userAgent)
-    ? "Edge"
-    : /Firefox\//.test(userAgent)
-      ? "Firefox"
-      : /Chrome\//.test(userAgent)
-        ? "Chrome"
-        : /Safari\//.test(userAgent)
-          ? "Safari"
-          : "Browser";
-  const os = /Windows/.test(userAgent)
-    ? "Windows"
-    : /Mac OS/.test(userAgent)
-      ? "macOS"
-      : /Android/.test(userAgent)
-        ? "Android"
-        : /iPhone|iPad/.test(userAgent)
-          ? "iOS"
-          : "device";
-  return `${browser} on ${os}`;
 }
 
 export function SecurityCenter() {
@@ -83,6 +60,7 @@ export function SecurityCenter() {
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [secondFactor, setSecondFactor] = useState("");
   const [name, setName] = useState("");
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [shownCodes, setShownCodes] = useState<string[]>([]);
@@ -90,7 +68,10 @@ export function SecurityCenter() {
     null,
   );
   const twoFactorEnabled = !!session.data?.user.twoFactorEnabled;
-  const currentToken = session.data?.session.token;
+  // Routes that weaken or replace 2FA need a current second factor too.
+  const secondFactorFetchOptions = {
+    headers: { [SECOND_FACTOR_HEADER]: secondFactor.trim() },
+  };
 
   const passkeys = useQuery({
     queryKey: ["passkeys"],
@@ -101,18 +82,16 @@ export function SecurityCenter() {
     },
   });
   const sessions = useQuery({
-    queryKey: ["auth-sessions"],
-    queryFn: async () => {
-      const result = await authClient.listSessions();
-      if (result.error) throw new Error(result.error.message);
-      return (result.data ?? []) as SessionRecord[];
-    },
+    queryKey: ["account-sessions"],
+    queryFn: () => api<AccountSession[]>("/api/security/sessions"),
   });
+
 
   function close() {
     setDialog(null);
     setPassword("");
     setCode("");
+    setSecondFactor("");
     setName("");
     setEnrollment(null);
     setShownCodes([]);
@@ -123,7 +102,7 @@ export function SecurityCenter() {
     await Promise.all([
       session.refetch(),
       queryClient.invalidateQueries({ queryKey: ["passkeys"] }),
-      queryClient.invalidateQueries({ queryKey: ["auth-sessions"] }),
+      queryClient.invalidateQueries({ queryKey: ["account-sessions"] }),
     ]);
   }
 
@@ -135,7 +114,10 @@ export function SecurityCenter() {
         if (!enrollment) {
           const next = await api<Enrollment>("/api/security/totp/enrollment", {
             method: "POST",
-            body: JSON.stringify({ password }),
+            body: JSON.stringify({
+              password,
+              ...(twoFactorEnabled ? { secondFactor: secondFactor.trim() } : {}),
+            }),
           });
           setEnrollment(next);
           setShownCodes(next.recoveryCodes);
@@ -150,16 +132,17 @@ export function SecurityCenter() {
             ? "Authenticator replaced"
             : "Authenticator protection enabled",
         );
-        await logClientActivity("SETTINGS_CHANGED");
         close();
         await refreshSecurityState();
         return;
       }
       if (dialog === "totp-disable") {
-        const result = await authClient.twoFactor.disable({ password });
+        const result = await authClient.twoFactor.disable({
+          password,
+          fetchOptions: secondFactorFetchOptions,
+        });
         if (result.error) throw new Error(result.error.message);
         toast.success("Authenticator protection disabled");
-        await logClientActivity("SETTINGS_CHANGED");
         close();
         await refreshSecurityState();
         return;
@@ -168,12 +151,12 @@ export function SecurityCenter() {
         if (!shownCodes.length) {
           const result = await authClient.twoFactor.generateBackupCodes({
             password,
+            fetchOptions: secondFactorFetchOptions,
           });
           if (result.error) throw new Error(result.error.message);
           setShownCodes(result.data?.backupCodes ?? []);
           toast.success("Recovery codes replaced");
-          await logClientActivity("SETTINGS_CHANGED");
-          await refreshSecurityState();
+            await refreshSecurityState();
           return;
         }
         close();
@@ -189,10 +172,10 @@ export function SecurityCenter() {
         const result = await authClient.passkey.addPasskey({
           name: name.trim(),
           authenticatorAttachment: "platform",
+          fetchOptions: secondFactorFetchOptions,
         });
         if (result.error) throw new Error(result.error.message);
         toast.success("Passkey added");
-        await logClientActivity("SETTINGS_CHANGED");
         close();
         await refreshSecurityState();
         return;
@@ -203,7 +186,6 @@ export function SecurityCenter() {
           body: JSON.stringify({ id: selectedPasskey.id, password }),
         });
         toast.success("Passkey removed");
-        await logClientActivity("SETTINGS_CHANGED");
         close();
         await refreshSecurityState();
       }
@@ -214,13 +196,14 @@ export function SecurityCenter() {
     }
   }
 
-  async function revokeSession(token: string) {
+  async function revokeSession(id: string) {
     try {
-      const result = await authClient.revokeSession({ token });
-      if (result.error) throw new Error(result.error.message);
+      await api("/api/security/sessions/revoke", {
+        method: "POST",
+        body: JSON.stringify({ id }),
+      });
       toast.success("Device signed out");
-      await logClientActivity("SETTINGS_CHANGED");
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
+      await queryClient.invalidateQueries({ queryKey: ["account-sessions"] });
     } catch (error) {
       toast.error((error as Error).message);
     }
@@ -231,8 +214,7 @@ export function SecurityCenter() {
       const result = await authClient.revokeOtherSessions();
       if (result.error) throw new Error(result.error.message);
       toast.success("Other devices signed out");
-      await logClientActivity("SETTINGS_CHANGED");
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
+      await queryClient.invalidateQueries({ queryKey: ["account-sessions"] });
     } catch (error) {
       toast.error((error as Error).message);
     }
@@ -356,32 +338,40 @@ export function SecurityCenter() {
                 signed in when you remove all others.
               </p>
             </div>
-            {(sessions.data?.length ?? 0) > 1 && (
-              <Button onClick={revokeOtherSessions}>
-                Sign out other devices
-              </Button>
-            )}
+            {/* Always available: signing out other devices must not depend on
+                the device list loading, which needs a recent sign-in. */}
+            <Button onClick={revokeOtherSessions}>
+              Sign out other devices
+            </Button>
           </div>
+          {sessions.isError && (
+            <Alert variant="danger">
+              <div className="alert-action-row">
+                <span>Signed-in devices could not be loaded.</span>
+                <Button onClick={() => sessions.refetch()}>Try again</Button>
+              </div>
+            </Alert>
+          )}
           <div className="security-roster" aria-label="Signed-in devices">
             {sessions.data?.map((item) => {
-              const current = item.token === currentToken;
+              const current = item.current;
               return (
                 <div className="security-roster-item" key={item.id}>
                   <Icon icon={ComputerIcon} size={18} />
                   <div>
                     <strong>
-                      {deviceLabel(item.userAgent)}{" "}
+                      {item.label}{" "}
                       {current && (
                         <span className="current-device">This device</span>
                       )}
                     </strong>
                     <span>
-                      {item.ipAddress || "IP unavailable"} · Signed in{" "}
-                      {dateLabel(item.createdAt)}
+                      {item.ipAddress || "IP unavailable"} · Last active{" "}
+                      {dateTimeLabel(item.lastActiveAt)}
                     </span>
                   </div>
                   {!current && (
-                    <Button onClick={() => revokeSession(item.token)}>
+                    <Button onClick={() => revokeSession(item.id)}>
                       Sign out
                     </Button>
                   )}
@@ -482,6 +472,24 @@ export function SecurityCenter() {
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </FormField>
+              {twoFactorEnabled && dialog !== "passkey-delete" && (
+                <FormField
+                  label="Authenticator code or recovery code"
+                  htmlFor="security-second-factor"
+                  description="The 6-digit code from your current authenticator app, or one unused recovery code"
+                >
+                  <input
+                    id="security-second-factor"
+                    className="input"
+                    autoComplete="one-time-code"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    maxLength={11}
+                    value={secondFactor}
+                    onChange={(event) => setSecondFactor(event.target.value)}
+                  />
+                </FormField>
+              )}
             </>
           )}
         {dialog === "totp" && enrollment && (
