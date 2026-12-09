@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { searchVault, type VaultSnapshot } from "@/features/vault/data";
-import { parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
+import { credentialFromCsv, parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
 import type { Category, Credential } from "@/types/vault";
 
 const category: Category = {
@@ -16,7 +16,7 @@ const credential: Credential = {
   lastViewed: null, category,
 };
 const snapshot: VaultSnapshot = {
-  cursor: "1", envelopes: [], payloads: [], categories: [category], credentials: [credential], envProjects: [], payloadById: new Map(),
+  cursor: "1", envelopes: [], payloads: [], categories: [category], credentials: [credential], envProjects: [], payloadById: new Map(), unreadable: [],
 };
 
 describe("local decrypted search", () => {
@@ -50,5 +50,47 @@ describe("local CSV import/export", () => {
   it("rejects non-canonical headers and malformed quoted fields", () => {
     expect(() => parseCredentialCsv("password,name\nsecret,item\n")).toThrow(/header/);
     expect(() => parseCredentialCsv('name,username,email,website,password,notes,category,favorite\n"unterminated')).toThrow(/unterminated/);
+  });
+});
+
+describe("CSV import into an existing credential", () => {
+  const existing = {
+    categoryId: "folder-1",
+    email: "old@example.test",
+    favorite: true,
+    lastViewedAt: "2026-11-01T00:00:00.000Z",
+    name: "Bank",
+    notes: "old notes",
+    password: "same-password",
+    passwordUpdatedAt: "2026-10-01T00:00:00.000Z",
+    username: "alice",
+    website: "https://bank.example.test",
+    recoveryCodes: { codes: [{ code: "abcde-12345", usedAt: null }], updatedAt: "2026-10-01T00:00:00.000Z" },
+  };
+  const row = {
+    email: "new@example.test", favorite: false, name: "Bank", notes: "new notes",
+    password: "same-password", username: "alice", website: "https://bank.example.test",
+  };
+  const now = "2026-12-09T12:00:00.000Z";
+
+  it("keeps recovery codes, last viewed time, and the folder when the row names none", () => {
+    const merged = credentialFromCsv(row, null, now, existing);
+    expect(merged.recoveryCodes).toEqual(existing.recoveryCodes);
+    expect(merged.lastViewedAt).toBe(existing.lastViewedAt);
+    expect(merged.categoryId).toBe("folder-1");
+    expect(merged).toMatchObject({ email: "new@example.test", notes: "new notes", favorite: false });
+  });
+
+  it("changes the password date only when the password changes", () => {
+    expect(credentialFromCsv(row, null, now, existing).passwordUpdatedAt).toBe(existing.passwordUpdatedAt);
+    expect(credentialFromCsv({ ...row, password: "rotated" }, null, now, existing).passwordUpdatedAt).toBe(now);
+  });
+
+  it("uses the folder the row names", () => {
+    expect(credentialFromCsv(row, "folder-2", now, existing).categoryId).toBe("folder-2");
+  });
+
+  it("builds a fresh value for a new credential", () => {
+    expect(credentialFromCsv(row, null, now)).toEqual({ ...row, categoryId: null, lastViewedAt: null, passwordUpdatedAt: now });
   });
 });

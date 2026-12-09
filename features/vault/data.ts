@@ -30,11 +30,20 @@ export type VaultSnapshot = {
   credentials: Credential[];
   envProjects: EnvProject[];
   payloadById: Map<string, VaultPayloadBase>;
+  /** Records that could not be decrypted; they are hidden and left untouched. */
+  unreadable: UnreadableRecord[];
 };
+
+export type UnreadableRecord = { id: string; revision: string };
 
 type SyncResponse = { cursor: string; hasMore: boolean; records: VaultRecordEnvelope[]; protocolVersion: 2 };
 
-function materialize(payloads: VaultPayloadBase[], envelopes: VaultRecordEnvelope[], cursor: string): VaultSnapshot {
+function materialize(
+  payloads: VaultPayloadBase[],
+  envelopes: VaultRecordEnvelope[],
+  cursor: string,
+  unreadable: UnreadableRecord[] = [],
+): VaultSnapshot {
   const categoryPayloads = payloads.filter((item): item is CategoryPayloadV1 => item.type === "category");
   const credentialPayloads = payloads.filter((item): item is CredentialPayloadV1 => item.type === "credential");
   const counts = new Map<string, number>();
@@ -91,6 +100,7 @@ function materialize(payloads: VaultPayloadBase[], envelopes: VaultRecordEnvelop
     credentials,
     envProjects,
     payloadById: new Map(payloads.map((item) => [item.id, item])),
+    unreadable,
   };
 }
 
@@ -110,8 +120,11 @@ export async function loadVaultSnapshot(): Promise<VaultSnapshot> {
     cursor = response.cursor;
     hasMore = response.hasMore;
   }
-  let records = [...envelopeById.values()];
-  let decrypted = await vaultCryptoClient.decryptRecords(records);
+  const opened = await vaultCryptoClient.openRecords([...envelopeById.values()]);
+  const unreadableIds = new Set(opened.unreadable.map((item) => item.id));
+  // Unreadable records stay out of upgrades, exports, and rotation input.
+  let records = [...envelopeById.values()].filter((item) => !unreadableIds.has(item.protected.recordId));
+  let decrypted = opened.payloads;
   const upgrades = await vaultCryptoClient.upgradeRecordEnvelopes(records);
   if (upgrades.length) {
     for (const batch of chunkRecords(upgrades.map(({ envelope, expectedRevision }) => ({ envelope, expectedRevision })))) {
@@ -123,7 +136,7 @@ export async function loadVaultSnapshot(): Promise<VaultSnapshot> {
     decrypted = decrypted.map((item) => payloadById.get(item.id) ?? item);
   }
   const payloads = decrypted.filter((item): item is VaultPayloadBase => item.type !== "tombstone");
-  return materialize(payloads, records, cursor);
+  return materialize(payloads, records, cursor, opened.unreadable);
 }
 
 export function useVaultData() {
@@ -236,6 +249,21 @@ export function useVaultMutations() {
       if (existing.type === "credential") await logClientActivity("PASSWORD_DELETED");
       else if (existing.type === "category") await logClientActivity("CATEGORY_DELETED");
       else if (existing.type === "envProject") await logClientActivity("ENV_PROJECT_DELETED");
+      await refresh();
+    },
+    /**
+     * Replaces records that cannot be decrypted with tombstones. Deleting needs
+     * only the record id and current revision, both in the plaintext header.
+     */
+    removeUnreadable: async (records: UnreadableRecord[]) => {
+      const now = new Date().toISOString();
+      const deletions = [];
+      for (const record of records) {
+        const current = { id: record.id, revision: record.revision } as VaultPayloadBase;
+        deletions.push({ envelope: await vaultCryptoClient.deleteRecord(current, now), expectedRevision: record.revision });
+      }
+      for (const batch of chunkRecords(deletions)) await persistBatch(batch);
+      await logClientActivity("SETTINGS_CHANGED");
       await refresh();
     },
     touchCredential: async (credential: Credential) => {

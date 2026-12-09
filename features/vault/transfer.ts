@@ -1,4 +1,5 @@
 import { MAX_IMPORT_RECORDS } from "@/lib/import-policy";
+import type { CredentialValueV1 } from "@/lib/vault-crypto";
 import type { Credential } from "@/types/vault";
 
 const HEADERS = ["name", "username", "email", "website", "password", "notes", "category", "favorite"] as const;
@@ -56,6 +57,33 @@ export function parseCredentialCsv(source: string): CsvCredential[] {
     if (row.length !== HEADERS.length) throw new TypeError(`CSV row ${rowIndex + 2} has the wrong number of fields`);
     return Object.fromEntries(HEADERS.map((header, index) => [header, row[index]])) as CsvCredential;
   });
+}
+
+/** The credential fields a CSV row carries, after validation. */
+export type CsvCredentialFields = Pick<
+  CredentialValueV1,
+  "email" | "favorite" | "name" | "notes" | "password" | "username" | "website"
+>;
+
+/**
+ * Builds the value to store for one imported CSV row. When the row replaces an
+ * existing credential, fields that CSV cannot carry (recovery codes, last
+ * viewed time) are kept, the folder is kept when the row names none, and the
+ * password date changes only when the password does.
+ */
+export function credentialFromCsv(
+  row: CsvCredentialFields,
+  categoryId: string | null,
+  now: string,
+  existing?: CredentialValueV1,
+): CredentialValueV1 {
+  if (!existing) return { ...row, categoryId, lastViewedAt: null, passwordUpdatedAt: now };
+  return {
+    ...existing,
+    ...row,
+    categoryId: categoryId ?? existing.categoryId,
+    passwordUpdatedAt: existing.password === row.password ? existing.passwordUpdatedAt : now,
+  };
 }
 
 export function downloadLocalFile(contents: BlobPart, type: string, filename: string) {

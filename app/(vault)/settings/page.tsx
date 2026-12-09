@@ -21,7 +21,7 @@ import { downloadVaultRecoveryMaterial } from "@/features/vault/unlock-client";
 import { useVaultData, useVaultMutations } from "@/features/vault/data";
 import { importBackupPayloads } from "@/features/vault/backup-import";
 import { chunkRecords } from "@/features/vault/record-batches";
-import { downloadLocalFile, parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
+import { credentialFromCsv, downloadLocalFile, parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
 import { credentialSchema } from "@/features/credentials/schemas";
 import { SecurityCenter } from "@/features/settings/security-center";
 import { EmailChangeControl } from "@/features/settings/email-change-control";
@@ -331,6 +331,9 @@ function SettingsDialogs({
         toast.success("Master Password updated; credential ciphertext was not changed");
       } else if (dialog === "rotate") {
         if (!vault.data) throw new Error("Unlock and synchronize the vault before rotating its key");
+        if (vault.data.unreadable.length) {
+          throw new Error("Remove the damaged items shown at the top of the page before rotating the Vault Key");
+        }
         if (!rotationRecoveryKey) {
           if ((values.next ?? "").length < 12) throw new Error("Use a Master Password of at least 12 characters");
           if (values.next !== values.confirm) throw new Error("New Master Passwords do not match");
@@ -436,11 +439,15 @@ function SettingsDialogs({
             const existingId = knownCredentials.get(signature);
             if (existingId && values.strategy === "skip") continue;
             const now = new Date().toISOString();
-            const saved = await vaultMutations.saveCredential({
-              categoryId, email: parsed.email ?? "", favorite: parsed.favorite, lastViewedAt: null,
-              name: parsed.name, notes: parsed.notes ?? "", password: parsed.password,
-              passwordUpdatedAt: now, username: parsed.username, website: parsed.website ?? "",
-            }, existingId);
+            const fields = {
+              email: parsed.email ?? "", favorite: parsed.favorite, name: parsed.name, notes: parsed.notes ?? "",
+              password: parsed.password, username: parsed.username, website: parsed.website ?? "",
+            };
+            // Replacing merges into the latest stored value, so recovery codes
+            // and other fields CSV cannot carry survive the import.
+            const saved = existingId
+              ? await vaultMutations.updateCredential(existingId, (current) => credentialFromCsv(fields, categoryId, now, current))
+              : await vaultMutations.saveCredential(credentialFromCsv(fields, categoryId, now));
             knownCredentials.set(signature, saved.id);
           }
         } else {

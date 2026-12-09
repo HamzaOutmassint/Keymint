@@ -22,7 +22,8 @@ type Dialog =
   | "totp-disable"
   | "recovery-codes"
   | "passkey-add"
-  | "passkey-delete";
+  | "passkey-delete"
+  | "sessions-reauth";
 
 type Enrollment = {
   totpURI: string;
@@ -107,6 +108,9 @@ export function SecurityCenter() {
       if (result.error) throw new Error(result.error.message);
       return (result.data ?? []) as SessionRecord[];
     },
+    // Listing needs a sign-in from the last 5 minutes; the error state below
+    // asks for the password instead of retrying.
+    retry: false,
   });
 
   function close() {
@@ -195,6 +199,15 @@ export function SecurityCenter() {
         await logClientActivity("SETTINGS_CHANGED");
         close();
         await refreshSecurityState();
+        return;
+      }
+      if (dialog === "sessions-reauth") {
+        await api("/api/security/reauth", {
+          method: "POST",
+          body: JSON.stringify({ password }),
+        });
+        close();
+        await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
         return;
       }
       if (dialog === "passkey-delete" && selectedPasskey) {
@@ -356,12 +369,20 @@ export function SecurityCenter() {
                 signed in when you remove all others.
               </p>
             </div>
-            {(sessions.data?.length ?? 0) > 1 && (
-              <Button onClick={revokeOtherSessions}>
-                Sign out other devices
-              </Button>
-            )}
+            {/* Always available: signing out other devices must not depend on
+                the device list loading, which needs a recent sign-in. */}
+            <Button onClick={revokeOtherSessions}>
+              Sign out other devices
+            </Button>
           </div>
+          {sessions.isError && (
+            <Alert variant="info">
+              <div className="sessions-reauth-body">
+                <span>Confirm your login password to see which devices are signed in.</span>
+                <Button onClick={() => setDialog("sessions-reauth")}>Show devices</Button>
+              </div>
+            </Alert>
+          )}
           <div className="security-roster" aria-label="Signed-in devices">
             {sessions.data?.map((item) => {
               const current = item.token === currentToken;
@@ -408,14 +429,18 @@ export function SecurityCenter() {
                 ? "Replace recovery codes"
                 : dialog === "passkey-add"
                   ? "Add a passkey"
-                  : "Remove passkey"
+                  : dialog === "sessions-reauth"
+                    ? "Show signed-in devices"
+                    : "Remove passkey"
         }
         description={
           dialog === "passkey-add"
             ? "Confirm your login password, then verify with this device."
             : dialog === "passkey-delete"
               ? "Confirm your login password before removing this sign-in factor."
-              : undefined
+              : dialog === "sessions-reauth"
+                ? "For your protection, the device list needs a recent sign-in."
+                : undefined
         }
         footer={
           <>
@@ -441,7 +466,9 @@ export function SecurityCenter() {
                   ? "Done"
                   : dialog === "passkey-delete"
                     ? "Remove passkey"
-                    : "Continue"}
+                    : dialog === "sessions-reauth"
+                      ? "Show devices"
+                      : "Continue"}
             </Button>
           </>
         }
@@ -450,7 +477,8 @@ export function SecurityCenter() {
           dialog === "totp-disable" ||
           (dialog === "recovery-codes" && !shownCodes.length) ||
           dialog === "passkey-add" ||
-          dialog === "passkey-delete") &&
+          dialog === "passkey-delete" ||
+          dialog === "sessions-reauth") &&
           !enrollment && (
             <>
               {dialog === "passkey-add" && (

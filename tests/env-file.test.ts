@@ -178,6 +178,16 @@ describe("serializeEnvFile", () => {
     expect(result.text).toBe("");
   });
 
+  it("skips stored keys a shell would run as a command", () => {
+    const result = serializeEnvFile([
+      { key: "next.public", value: "x" },
+      { key: "DB-URL", value: "postgres://h/db" },
+      { key: "_OK_1", value: "y" },
+    ]);
+    expect(result.skipped).toEqual(["next.public", "DB-URL"]);
+    expect(result.text).toBe("_OK_1=y\n");
+  });
+
   it("lists keys whose values contain $NAME", () => {
     expect(serializeEnvFile([{ key: "A", value: "$HOME" }, { key: "B", value: "5$" }]).expandable).toEqual(["A"]);
   });

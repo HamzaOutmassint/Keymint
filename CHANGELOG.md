@@ -20,3 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Vault Key rotation and record upgrades now split batches by size as well as count, so 100 large records can no longer exceed the 8 MiB request limit.
+- Vault Key rotation on a vault with more than 500 records (tombstones included) left a vault that could never load again, because every record shared one sync sequence and a sync page cannot split a sequence. The commit now assigns sequences in groups of at most 100 records.
+- A record that cannot be decrypted no longer makes the whole vault fail to unlock. Such records are hidden, a warning explains what happened, and they can be removed. Key rotation is refused until they are.
+- A failed request to turn off two-factor authentication or replace recovery codes, for example with a wrong password, no longer signs out other devices, deletes pending password-reset links, or sends a security email. Turning off two-factor authentication no longer signs out the device that did it.
+- **Settings → Signed-in devices** always shows **Sign out other devices**. When the device list needs a recent sign-in, the page asks for the login password instead of showing an empty list.
+- Importing a CSV with **Replace existing items** keeps a credential's 2FA recovery codes, last-viewed time, and folder, and changes the password date only when the password changed.
+- **Copy as .env** leaves out variables whose names contain `.` or `-`, which a shell would run as a command, and lists them for copying one at a time.
+- The `.env` import preview's **Secret** setting now applies when overwriting an existing variable.
+- Replacing an environment from an import, or deleting an environment, is refused when another tab added variables the user did not see.
+- A value shown with **Show current value** in the variable editor hides again after 30 seconds or when the tab is hidden, unless it is being edited.

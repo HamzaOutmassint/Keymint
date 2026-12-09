@@ -16,6 +16,13 @@ import {
 
 export const MAX_ENV_INPUT_BYTES = 128 * 1024;
 
+/**
+ * Names a POSIX shell accepts in an assignment. Keymint stores keys with `.`
+ * and `-` too, but `A.B=x` in a sourced file is run as a command, which would
+ * print the value in an error message, so such keys are never written.
+ */
+export const SHELL_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 export type EnvIgnoredReason =
   | "invalid-key"
   | "expected-equals"
@@ -217,7 +224,9 @@ export function serializeEnvFile(variables: ReadonlyArray<{ key: string; value: 
   const skipped: string[] = [];
   const expandable: string[] = [];
   for (const { key, value } of variables) {
-    const encoded = ENV_KEY_PATTERN.test(key) && !FORBIDDEN_VALUE_CHARACTER.test(value) ? encodeEnvValue(value) : null;
+    const encoded = SHELL_ENV_KEY_PATTERN.test(key) && ENV_KEY_PATTERN.test(key) && !FORBIDDEN_VALUE_CHARACTER.test(value)
+      ? encodeEnvValue(value)
+      : null;
     if (encoded === null) {
       skipped.push(key);
       continue;

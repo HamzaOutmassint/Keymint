@@ -26,7 +26,7 @@ const VALUE_ALPHABET = [
 // What a single written assignment may look like: unquoted safe text, a
 // single-quoted value (may span lines), or a double-quoted value with only
 // \n and \r escapes and no $, backtick, backslash, or quote inside.
-const SHELL_SAFE_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_.-]*=(?:[A-Za-z0-9_@%+=:,./-]*|'[^']*'|"(?:[^"\\$`]|\\[nr])*")$/s;
+const SHELL_SAFE_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?:[A-Za-z0-9_@%+=:,./-]*|'[^']*'|"(?:[^"\\$`]|\\[nr])*")$/s;
 
 describe(".env interoperability with dotenv", () => {
   it("writes 2,000 random values that dotenv reads back exactly", () => {

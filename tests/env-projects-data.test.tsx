@@ -30,7 +30,7 @@ import type { EnvProjectPayloadV1, EnvProjectValueV1, EnvVariableV1, VaultPayloa
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
-  decryptRecords: vi.fn(),
+  openRecords: vi.fn(),
   upgradeRecordEnvelopes: vi.fn(),
   encryptRecord: vi.fn(),
   deleteRecord: vi.fn(),
@@ -43,7 +43,7 @@ vi.mock("@/components/ui", async (importOriginal) => ({
 }));
 vi.mock("@/features/vault/crypto-client", () => ({
   vaultCryptoClient: {
-    decryptRecords: mocks.decryptRecords,
+    openRecords: mocks.openRecords,
     upgradeRecordEnvelopes: mocks.upgradeRecordEnvelopes,
     encryptRecord: mocks.encryptRecord,
     deleteRecord: mocks.deleteRecord,
@@ -77,10 +77,11 @@ function envelope(recordId: string) {
   return { protected: { recordId }, nonce: "n", ciphertext: "c" };
 }
 
-/** Serves one sync page whose records decrypt to `payloads`. */
-function serveVault(payloads: VaultPayload[]) {
-  mocks.decryptRecords.mockResolvedValueOnce(payloads);
-  return { cursor: "1", hasMore: false, records: payloads.map((item) => envelope(item.id)), protocolVersion: 2 };
+/** Serves one sync page whose records decrypt to `payloads`, plus any `unreadable` ones. */
+function serveVault(payloads: VaultPayload[], unreadable: Array<{ id: string; revision: string }> = []) {
+  mocks.openRecords.mockResolvedValueOnce({ payloads, unreadable });
+  const records = [...payloads.map((item) => envelope(item.id)), ...unreadable.map((item) => envelope(item.id))];
+  return { cursor: "1", hasMore: false, records, protocolVersion: 2 };
 }
 
 function mutationsWith(snapshot: VaultSnapshot) {
@@ -128,6 +129,34 @@ describe("environment projects in the vault snapshot", () => {
     expect(searchVault(snapshot, SECRET_VALUE).envProjects).toHaveLength(0);
     expect(searchVault(snapshot, "prod-value").envProjects).toHaveLength(0);
     expect(searchVault(snapshot, "   ").envProjects).toEqual([]);
+  });
+});
+
+describe("records that cannot be decrypted", () => {
+  const damaged = [{ id: "damaged-1", revision: "7" }, { id: "damaged-2", revision: "1" }];
+
+  it("hides them without failing the vault, and keeps them out of exports and upgrades", async () => {
+    mocks.api.mockResolvedValueOnce(serveVault([payload(value())], damaged));
+    const snapshot = await loadVaultSnapshot();
+    expect(snapshot.envProjects).toHaveLength(1);
+    expect(snapshot.unreadable).toEqual(damaged);
+    expect(snapshot.envelopes.map((item) => item.protected.recordId)).toEqual([PROJECT_ID]);
+    expect(mocks.upgradeRecordEnvelopes.mock.calls[0][0].map((item: { protected: { recordId: string } }) => item.protected.recordId))
+      .toEqual([PROJECT_ID]);
+  });
+
+  it("replaces them with tombstones at their current revision", async () => {
+    mocks.api.mockResolvedValueOnce(serveVault([payload(value())], damaged));
+    const { mutations } = mutationsWith(await loadVaultSnapshot());
+    mocks.api.mockResolvedValue({});
+    mocks.deleteRecord.mockImplementation(async (current: { id: string }) => envelope(current.id));
+    await mutations.removeUnreadable(damaged);
+    expect(mocks.deleteRecord.mock.calls.map(([current]) => current)).toEqual([
+      { id: "damaged-1", revision: "7" },
+      { id: "damaged-2", revision: "1" },
+    ]);
+    const batch = mocks.api.mock.calls.find(([url]) => url === "/api/v2/vault/records/batch");
+    expect(JSON.parse(batch![1].body).records.map((item: { expectedRevision: string }) => item.expectedRevision)).toEqual(["7", "1"]);
   });
 });
 
@@ -223,6 +252,8 @@ describe("environment project operations", () => {
     expect(removeEnvironment(copied, staging.id).environments).toHaveLength(2);
     const single = removeEnvironment(value(), PROD);
     expect(() => removeEnvironment(single, DEV)).toThrow(/at least one/);
+    expect(removeEnvironment(value(), DEV, ["DATABASE_URL"]).environments).toHaveLength(1);
+    expect(() => removeEnvironment(value(), DEV, [])).toThrow(/added to Development after you opened/);
   });
 
   it("renames a variable in place and never puts values in error messages", () => {
@@ -269,11 +300,17 @@ describe("import strategies", () => {
     expect(plan.variables.find((item) => item.key === "CHANGE")?.value).toBe("old");
   });
 
-  it("overwrite replaces values of matching keys but keeps their masking choice", () => {
+  it("overwrite replaces values of matching keys with the masking chosen in the preview", () => {
     const plan = planEnvImport(existing, imported, "overwrite");
     expect(plan).toMatchObject({ added: ["NEW"], changed: ["CHANGE"], unchanged: ["KEEP"], kept: [], removed: [] });
-    expect(plan.variables.find((item) => item.key === "CHANGE")).toEqual({ key: "CHANGE", secret: false, value: "new" });
+    expect(plan.variables.find((item) => item.key === "CHANGE")).toEqual({ key: "CHANGE", secret: true, value: "new" });
     expect(plan.variables.map((item) => item.key)).toEqual(["KEEP", "CHANGE", "ONLY_EXISTING", "NEW"]);
+  });
+
+  it("overwrite applies a masking change even when the value is the same", () => {
+    const plan = planEnvImport(existing, [{ key: "KEEP", secret: false, value: "same" }], "overwrite");
+    expect(plan.changed).toEqual(["KEEP"]);
+    expect(plan.variables[0]).toEqual({ key: "KEEP", secret: false, value: "same" });
   });
 
   it("replace makes the environment exactly the imported list", () => {
@@ -283,10 +320,16 @@ describe("import strategies", () => {
   });
 
   it("applies to one environment and enforces the variable limit", () => {
-    const applied = applyEnvImport(value(existing), DEV, imported, "replace");
+    const applied = applyEnvImport(value(existing), DEV, imported, "replace", ["ONLY_EXISTING"]);
     expect(applied.environments[0].variables).toEqual(imported);
     expect(applied.environments[1]).toEqual(value().environments[1]);
     const many = Array.from({ length: 501 }, (_, index) => ({ key: `K${index}`, secret: true, value: "" }));
     expect(() => applyEnvImport(value(), DEV, many, "add")).toThrow(/at most 500/);
+  });
+
+  it("refuses to remove a variable the user did not confirm, such as one added in another tab", () => {
+    const later = [...existing, { key: "ADDED_ELSEWHERE", secret: true, value: "keep me" }];
+    expect(() => applyEnvImport(value(later), DEV, imported, "replace", ["ONLY_EXISTING"])).toThrow(/changed while you were reviewing/);
+    expect(() => applyEnvImport(value(existing), DEV, imported, "replace")).toThrow(/changed while you were reviewing/);
   });
 });

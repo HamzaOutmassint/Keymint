@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 const login = readFileSync("app/(auth)/login/page.tsx", "utf8");
 const securityCenter = readFileSync("features/settings/security-center.tsx", "utf8");
 const auth = readFileSync("lib/auth.ts", "utf8");
+const authAfterHook = readFileSync("server/security/auth-after-hook.ts", "utf8");
 const passkeyRemoval = readFileSync("app/api/security/passkeys/delete/route.ts", "utf8");
 const schema = readFileSync("prisma/schema.prisma", "utf8");
 const vaultSettings = readFileSync("app/(vault)/settings/page.tsx", "utf8");
@@ -51,7 +52,8 @@ describe("authentication surface", () => {
       "recovery-codes-regenerated",
       "passkey-added",
       "sessions-revoked",
-    ]) expect(auth).toContain(event);
+    ]) expect(authAfterHook).toContain(event);
+    expect(auth).toContain("handleAuthAfterHook(");
     expect(passkeyRemoval).toContain("passkey-removed");
   });
 

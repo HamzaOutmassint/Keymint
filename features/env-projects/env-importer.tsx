@@ -92,7 +92,8 @@ export function EnvImporter({
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [strategy, setStrategy] = useState<EnvImportStrategy>("add");
-  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  // The exact removal list the user ticked; a different list needs a new tick.
+  const [confirmedRemoval, setConfirmedRemoval] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const { isRevealed, reveal, hide } = useRevealedValues("env-import");
@@ -159,9 +160,11 @@ export function EnvImporter({
   );
   const size = useMemo(() => {
     if (!plan || plan.variables.length > MAX_ENV_VARIABLES_PER_ENVIRONMENT) return null;
-    return measureEnvProjectRecordBytes(applyEnvImport(projectValue(project), environment.id, variables, strategy));
+    return measureEnvProjectRecordBytes(applyEnvImport(projectValue(project), environment.id, variables, strategy, plan.removed));
   }, [plan, project, environment.id, variables, strategy]);
   const tooMany = Boolean(plan && plan.variables.length > MAX_ENV_VARIABLES_PER_ENVIRONMENT);
+  const removalSignature = plan?.removed.join("\n") ?? "";
+  const confirmRemoval = confirmedRemoval === removalSignature;
   const needsRemovalConfirmation = Boolean(plan?.removed.length) && !confirmRemoval;
   const canApply = Boolean(drafts?.length) && !invalidKeys && !invalidValues && !tooMany &&
     size !== null && size <= MAX_RECORD_PLAINTEXT_BYTES && !needsRemovalConfirmation;
@@ -172,7 +175,7 @@ export function EnvImporter({
     try {
       await mutations.updateEnvProject(
         project.id,
-        (current) => applyEnvImport(current, environment.id, variables, strategy),
+        (current) => applyEnvImport(current, environment.id, variables, strategy, plan?.removed ?? []),
         { log: false },
       );
       await logClientActivity("ENV_FILE_IMPORTED");
@@ -379,7 +382,6 @@ export function EnvImporter({
               value={strategy}
               onChange={(event) => {
                 setStrategy(event.target.value as EnvImportStrategy);
-                setConfirmRemoval(false);
               }}
             >
               {(Object.keys(STRATEGIES) as EnvImportStrategy[]).map((item) => (
@@ -399,7 +401,7 @@ export function EnvImporter({
           )}
           {plan && plan.removed.length > 0 && (
             <label className="env-confirm">
-              <input type="checkbox" checked={confirmRemoval} onChange={(event) => setConfirmRemoval(event.target.checked)} />
+              <input type="checkbox" checked={confirmRemoval} onChange={(event) => setConfirmedRemoval(event.target.checked ? removalSignature : null)} />
               <span>Remove {plan.removed.join(", ")} from {environment.name}.</span>
             </label>
           )}

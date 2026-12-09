@@ -59,7 +59,8 @@ export function EnvironmentModal({
     if (!environment || busy) return;
     setBusy(true);
     try {
-      await mutations.updateEnvProject(project.id, (value) => removeEnvironment(value, environment.id));
+      const confirmedKeys = environment.variables.map((item) => item.key);
+      await mutations.updateEnvProject(project.id, (value) => removeEnvironment(value, environment.id, confirmedKeys));
       toast.success(`${environment.name} deleted`);
       onSaved(null);
       onClose();

@@ -27,7 +27,7 @@ function existingProject(id: string, name: string): EnvProject {
 }
 
 function snapshot(envProjects: EnvProject[] = []): VaultSnapshot {
-  return { cursor: "1", envelopes: [], payloads: [], categories: [], credentials: [], envProjects, payloadById: new Map() };
+  return { cursor: "1", envelopes: [], payloads: [], categories: [], credentials: [], envProjects, payloadById: new Map(), unreadable: [] };
 }
 
 let saved: Array<{ type: string; value: unknown; id?: string; options?: unknown }>;

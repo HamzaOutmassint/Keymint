@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Alert, Button, FormField, Modal } from "@/components/ui";
 import { useVaultMutations } from "@/features/vault/data";
@@ -10,6 +10,7 @@ import type { EnvEnvironmentV1, EnvVariableV1 } from "@/lib/vault-crypto";
 import type { EnvProject } from "@/types/vault";
 import { envKeySchema, firstIssue } from "./schemas";
 import { SENSITIVE_INPUT_PROPS } from "./sensitive-input";
+import { REVEAL_DURATION_MS } from "./use-revealed-values";
 
 const FORBIDDEN_VALUE_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
@@ -36,6 +37,28 @@ export function VariableEditorModal({
   const [keyError, setKeyError] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [showingCurrent, setShowingCurrent] = useState(false);
+
+  // A stored value shown on request hides again like table reveals do: after
+  // 30 seconds or when the tab is hidden, unless the user has started editing it.
+  const showingUnedited = showingCurrent && valueMode === "edit" && value === variable?.value;
+  useEffect(() => {
+    if (!showingUnedited) return;
+    const hide = () => {
+      setValue("");
+      setValueMode("keep");
+      setShowingCurrent(false);
+    };
+    const timer = window.setTimeout(hide, REVEAL_DURATION_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") hide();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [showingUnedited]);
 
   function changeKey(next: string) {
     setKey(next);
@@ -47,6 +70,7 @@ export function VariableEditorModal({
     if (!variable) return;
     setValue(variable.value);
     setValueMode("edit");
+    setShowingCurrent(true);
     void logClientActivityThrottled("ENV_VALUE_REVEALED", project.id);
   }
 

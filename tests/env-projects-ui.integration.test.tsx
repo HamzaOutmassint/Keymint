@@ -176,6 +176,33 @@ describe("variable editor", () => {
     expect(mocks.logClientActivityThrottled).toHaveBeenCalledExactlyOnceWith("ENV_VALUE_REVEALED", "project-1");
   });
 
+  it("hides a shown value again after 30 seconds or when the page is hidden", () => {
+    vi.useFakeTimers();
+    const variable = environment().variables[0];
+    render(<VariableEditorModal project={project()} environment={environment()} variable={variable} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show current value" }));
+    act(() => vi.advanceTimersByTime(29_000));
+    expect(screen.getByLabelText("Value")).toHaveValue(SENTINEL);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+    expect(screen.getByRole("button", { name: "Show current value" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show current value" }));
+    expect(screen.getByLabelText("Value")).toHaveValue(SENTINEL);
+    act(() => setVisibility("hidden"));
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+  });
+
+  it("keeps a shown value once the user starts editing it", () => {
+    vi.useFakeTimers();
+    const variable = environment().variables[0];
+    render(<VariableEditorModal project={project()} environment={environment()} variable={variable} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show current value" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: `${SENTINEL}-edited` } });
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByLabelText("Value")).toHaveValue(`${SENTINEL}-edited`);
+  });
+
   it("suggests public prefixes as non-secret until the toggle is touched", () => {
     render(<VariableEditorModal project={project()} environment={environment()} onClose={vi.fn()} />);
     const toggle = screen.getByRole("switch", { name: "Secret" });

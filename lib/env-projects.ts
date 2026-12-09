@@ -137,9 +137,22 @@ export function renameEnvironment(value: EnvProjectValueV1, environmentId: strin
 }
 
 /** Removes an environment; a project always keeps at least one. */
-export function removeEnvironment(value: EnvProjectValueV1, environmentId: string): EnvProjectValueV1 {
-  findEnvironment(value, environmentId);
+export function removeEnvironment(
+  value: EnvProjectValueV1,
+  environmentId: string,
+  /** Keys the user saw when confirming; deleting anything else is refused. */
+  confirmedKeys?: readonly string[],
+): EnvProjectValueV1 {
+  const environment = findEnvironment(value, environmentId);
   if (value.environments.length <= 1) throw new EnvProjectOperationError("A project needs at least one environment.");
+  if (confirmedKeys) {
+    const confirmed = new Set(confirmedKeys);
+    if (environment.variables.some((item) => !confirmed.has(item.key))) {
+      throw new EnvProjectOperationError(
+        `Variables were added to ${environment.name} after you opened this dialog. Review them before deleting it.`,
+      );
+    }
+  }
   return { ...value, environments: value.environments.filter((item) => item.id !== environmentId) };
 }
 
@@ -233,13 +246,15 @@ export function planEnvImport(
     const incoming = importedByKey.get(item.key);
     if (!incoming) {
       plan.variables.push({ ...item });
+    } else if (strategy === "overwrite") {
+      // The preview starts each row at the stored masking choice, so a
+      // different `secret` here is a change the user made on purpose.
+      if (incoming.value === item.value && incoming.secret === item.secret) plan.unchanged.push(item.key);
+      else plan.changed.push(item.key);
+      plan.variables.push({ key: item.key, secret: incoming.secret, value: incoming.value });
     } else if (incoming.value === item.value) {
       plan.unchanged.push(item.key);
       plan.variables.push({ ...item });
-    } else if (strategy === "overwrite") {
-      plan.changed.push(item.key);
-      // Keep the existing masking choice: the user set it deliberately.
-      plan.variables.push({ key: item.key, secret: item.secret, value: incoming.value });
     } else {
       plan.kept.push(item.key);
       plan.variables.push({ ...item });
@@ -259,9 +274,21 @@ export function applyEnvImport(
   environmentId: string,
   imported: readonly EnvVariableV1[],
   strategy: EnvImportStrategy,
+  /**
+   * Keys the user agreed to remove. When the stored environment has changed
+   * since the preview, for example in another tab, removing a key they never
+   * saw is refused instead of applied.
+   */
+  confirmedRemovals: readonly string[] = [],
 ): EnvProjectValueV1 {
   return replaceEnvironment(value, environmentId, (environment) => {
     const plan = planEnvImport(environment.variables, imported, strategy);
+    const confirmed = new Set(confirmedRemovals);
+    if (plan.removed.some((key) => !confirmed.has(key))) {
+      throw new EnvProjectOperationError(
+        `${environment.name} changed while you were reviewing this import. Check the summary and import again.`,
+      );
+    }
     if (plan.variables.length > MAX_ENV_VARIABLES_PER_ENVIRONMENT) {
       throw new EnvProjectOperationError(`An environment can have at most ${MAX_ENV_VARIABLES_PER_ENVIRONMENT} variables.`);
     }

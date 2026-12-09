@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { MAX_VAULT_RECORDS } from "@/lib/vault-limits";
+import { MAX_RECORDS_PER_SYNC_SEQUENCE, MAX_VAULT_RECORDS } from "@/lib/vault-limits";
 import type { WrappedVaultKeyEnvelope } from "@/lib/vault-crypto";
 import { ApiError } from "@/server/http";
 import {
@@ -11,6 +11,19 @@ import {
 } from "@/server/v2-vault";
 
 type RotationRecord = { expectedRevision: string; envelope: unknown };
+
+/**
+ * Sync sequences for the records a rotation commit rewrites, in groups of at
+ * most MAX_RECORDS_PER_SYNC_SEQUENCE. One shared sequence for a large vault
+ * would exceed a sync page and make the vault impossible to load.
+ */
+export function rotationSyncSequences(recordCount: number, snapshotSequence: number) {
+  const groups = Math.max(1, Math.ceil(recordCount / MAX_RECORDS_PER_SYNC_SEQUENCE));
+  return {
+    sequenceAt: (index: number) => snapshotSequence + 1 + Math.floor(index / MAX_RECORDS_PER_SYNC_SEQUENCE),
+    finalSequence: snapshotSequence + groups,
+  };
+}
 
 function nextRevision(value: string) {
   try {
@@ -161,6 +174,7 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
     if (rotation.records.length !== rotation.expectedRecordCount) {
       throw new ApiError(409, "Vault Key rotation is not fully staged");
     }
+    const sequences = rotationSyncSequences(rotation.records.length, rotation.snapshotSequence);
     const advanced = await tx.vault.updateMany({
       where: {
         id: rotation.vaultId,
@@ -170,15 +184,14 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
       },
       data: {
         currentKeyVersion: rotation.targetKeyVersion,
-        syncSequence: { increment: 1 },
+        syncSequence: sequences.finalSequence,
       },
     });
     if (advanced.count !== 1) throw new ApiError(409, "Vault changed during key rotation; restart the rotation");
-    const syncSequence = rotation.snapshotSequence + 1;
     await tx.vaultRecord.deleteMany({ where: { vaultId: rotation.vaultId, ownerId: userId } });
     if (rotation.records.length) {
       await tx.vaultRecord.createMany({
-        data: rotation.records.map((record) => ({
+        data: rotation.records.map((record, index) => ({
           vaultId: record.vaultId,
           ownerId: record.ownerId,
           recordId: record.recordId,
@@ -191,7 +204,7 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
           protected: record.protected as Prisma.InputJsonValue,
           nonce: record.nonce,
           ciphertext: record.ciphertext,
-          syncSequence,
+          syncSequence: sequences.sequenceAt(index),
         })),
       });
     }
@@ -211,6 +224,6 @@ export async function commitVaultKeyRotation(userId: string, rotationId: string)
     await tx.vaultKeyEnvelope.createMany({ data: [wrapperCreateData(master), wrapperCreateData(recovery)] });
     await tx.vaultMutation.deleteMany({ where: { vaultId: rotation.vaultId, ownerId: userId } });
     await tx.vaultKeyRotation.delete({ where: { id: rotation.id } });
-    return { rotated: true, keyVersion: rotation.targetKeyVersion, cursor: String(syncSequence) };
+    return { rotated: true, keyVersion: rotation.targetKeyVersion, cursor: String(sequences.finalSequence) };
   });
 }

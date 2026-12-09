@@ -75,7 +75,8 @@ export function CopyEnvDialog({
         </Alert>
         {summary.skipped.length > 0 && (
           <Alert>
-            These values cannot be written safely in .env format and were left out. Copy
+            These variables were left out because their name or value cannot be written
+            safely for a shell (names may only use letters, digits and <code>_</code>). Copy
             them individually: {summary.skipped.join(", ")}
           </Alert>
         )}

@@ -116,6 +116,10 @@ export class VaultCryptoClient {
     return this.request<VaultPayload[]>("decryptRecords", records);
   }
 
+  openRecords(records: VaultRecordEnvelope[]) {
+    return this.request<{ payloads: VaultPayload[]; unreadable: Array<{ id: string; revision: string }> }>("openRecords", records);
+  }
+
   encryptRecord(payload: { current?: VaultPayloadBase; id?: string; type: VaultPayloadBase["type"]; value: JsonObject; now: string }) {
     return this.request<{ envelope: VaultRecordEnvelope; payload: VaultPayloadBase }>("encryptRecord", payload);
   }

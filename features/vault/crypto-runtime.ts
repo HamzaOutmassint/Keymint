@@ -410,6 +410,33 @@ export class VaultCryptoRuntime {
     return payloads;
   }
 
+  /**
+   * Decrypts sync records, setting aside any that fail their routing check or
+   * authentication instead of failing the whole vault. The server cannot forge
+   * a readable record, but anyone holding a session can store an unreadable
+   * one; without this, a single such record would make every unlock fail.
+   */
+  async openRecords(records: VaultRecordEnvelope[]): Promise<{
+    payloads: VaultPayload[];
+    unreadable: Array<{ id: string; revision: string }>;
+  }> {
+    const { vaultKey, context } = this.requireUnlocked();
+    const payloads: VaultPayload[] = [];
+    const unreadable: Array<{ id: string; revision: string }> = [];
+    for (const record of records) {
+      const header = record.protected;
+      try {
+        if (header.ownerId !== context.ownerId || header.vaultId !== context.vaultId || header.keyVersion !== context.keyVersion) {
+          throw new TypeError("Encrypted record belongs to a different vault");
+        }
+        payloads.push(await decryptVaultRecord(vaultKey, record));
+      } catch {
+        unreadable.push({ id: header.recordId, revision: header.revision });
+      }
+    }
+    return { payloads, unreadable };
+  }
+
   /** Creates or replaces one complete encrypted payload with a monotonic revision. */
   async encryptRecord(options: {
     current?: VaultPayloadBase;

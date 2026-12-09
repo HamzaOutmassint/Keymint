@@ -17,13 +17,10 @@ import {
   TRUST_DEVICE_MAX_AGE_SECONDS,
   trustedProxyIpPolicy,
 } from "@/lib/security-policy";
-import {
-  revokeUserAccessAfterTwoFactorChange,
-  revokeVerificationStateAfterPasswordReset,
-} from "@/server/security/auth-lifecycle";
+import { revokeVerificationStateAfterPasswordReset } from "@/server/security/auth-lifecycle";
+import { handleAuthAfterHook, type AuthAfterHookContext } from "@/server/security/auth-after-hook";
 import { resolveServerSecurityEnvironment } from "@/lib/server-env";
 import { reserveTotpStep } from "@/server/security/totp";
-import { notifySecurityChange } from "@/server/security/security-notifications";
 import { assertPasskeyUserVerified } from "@/server/security/passkeys";
 
 const securityEnvironment = resolveServerSecurityEnvironment();
@@ -125,38 +122,7 @@ export const auth = betterAuth({
       }
     }),
     after: createAuthMiddleware(async (context) => {
-      const authenticatedSession = context.context.session;
-      if (authenticatedSession) {
-        const events = {
-          "/two-factor/disable": "totp-disabled",
-          "/two-factor/generate-backup-codes": "recovery-codes-regenerated",
-          "/passkey/verify-registration": "passkey-added",
-        } as const;
-        const event = events[context.path as keyof typeof events];
-        if (event) {
-          await revokeUserAccessAfterTwoFactorChange(
-            authenticatedSession.user.id,
-            authenticatedSession.session.token,
-          );
-          notifySecurityChange(authenticatedSession.user.id, event);
-        }
-        if (
-          context.path === "/revoke-session" ||
-          context.path === "/revoke-other-sessions" ||
-          context.path === "/revoke-sessions"
-        ) {
-          notifySecurityChange(authenticatedSession.user.id, "sessions-revoked");
-        }
-      }
-
-      if (context.path === "/two-factor/verify-backup-code") {
-        const returned = context.context.returned as
-          | { user?: { id?: string } }
-          | undefined;
-        if (returned?.user?.id) {
-          notifySecurityChange(returned.user.id, "recovery-code-used");
-        }
-      }
+      await handleAuthAfterHook(context as AuthAfterHookContext);
     }),
   },
   plugins: [

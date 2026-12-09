@@ -22,6 +22,7 @@ import { authClient } from "@/lib/auth-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { clearSensitiveClientState } from "@/features/security/clear-sensitive-client-state";
 import { VaultUnlockGate } from "@/features/vault/unlock-gate";
+import { UnreadableRecordsAlert } from "@/features/vault/unreadable-records-alert";
 
 const nav = [
   { href: "/dashboard", label: "Dashboard", icon: DashboardSquare01Icon },
@@ -146,7 +147,10 @@ export function AppShell({
         </div>
       </header>
       <main className="main-area">
-        <VaultUnlockGate>{children}</VaultUnlockGate>
+        <VaultUnlockGate>
+          <UnreadableRecordsAlert />
+          {children}
+        </VaultUnlockGate>
       </main>
       <button
         className="mobile-create"
