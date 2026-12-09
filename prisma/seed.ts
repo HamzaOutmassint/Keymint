@@ -4,6 +4,8 @@ import { hashPassword } from "../server/security/password-hashing";
 import { assertDemoSeedAllowed } from "../lib/demo-seed-policy";
 import { VaultCryptoRuntime } from "../features/vault/crypto-runtime";
 import { recordCreateData, wrapperCreateData } from "../server/v2-vault";
+import { createEnvProject } from "../lib/env-projects";
+import type { JsonObject } from "../lib/vault-crypto";
 
 // Development-only demo credentials. They are public; never reuse them anywhere.
 const DEMO_EMAIL = "demo@example.com";
@@ -114,6 +116,28 @@ async function main() {
         },
       })).envelope);
     }
+    // Obviously fake values: nothing here is shaped like a real provider key,
+    // so secret scanners and readers never mistake the demo for a leak.
+    const demoProject = createEnvProject("Demo Storefront", "Development-only demo project.");
+    const [development, preview, production] = demoProject.environments;
+    development.variables = [
+      { key: "DATABASE_URL", secret: true, value: "postgresql://demo:demo-not-a-secret@localhost:5432/storefront" },
+      { key: "SESSION_SECRET", secret: true, value: "demo-not-a-secret-session-0001" },
+      { key: "NEXT_PUBLIC_SITE_URL", secret: false, value: "http://localhost:3000" },
+    ];
+    preview.variables = [
+      { key: "DATABASE_URL", secret: true, value: "postgresql://demo:demo-not-a-secret@preview.example.test:5432/storefront" },
+      { key: "NEXT_PUBLIC_SITE_URL", secret: false, value: "https://preview.example.test" },
+    ];
+    production.variables = [
+      { key: "PAYMENTS_API_KEY", secret: true, value: "demo-not-a-secret-payments-0001" },
+      { key: "NEXT_PUBLIC_SITE_URL", secret: false, value: "https://shop.example.test" },
+    ];
+    records.push((await runtime.encryptRecord({
+      type: "envProject",
+      now: nowIso,
+      value: demoProject as unknown as JsonObject,
+    })).envelope);
 
     await prisma.$transaction([
       prisma.vault.deleteMany({ where: { userId } }),

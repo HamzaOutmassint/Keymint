@@ -69,7 +69,9 @@ The vault locks automatically after 15 minutes of inactivity, after 5 minutes hi
 
 ### Records and changes
 
-Each vault item is a **record** of type `credential`, `category`, `vaultSettings`, or `vaultActivity`. A deleted record becomes an encrypted `tombstone`.
+Each vault item is a **record** of type `credential`, `category`, `vaultSettings`, `vaultActivity`, or `envProject`. A deleted record becomes an encrypted `tombstone`.
+
+An `envProject` record holds one project's environments and their variables, so renaming, copying, or deleting an environment is a single atomic write. The `/projects` page keeps the selected project and environment in the URL fragment (`#p=…&e=…`), which browsers never send to the server.
 
 Every record is encrypted as a whole. Its protected header binds the owner, vault, record ID, type, revision, state, and protocol versions as authenticated data. If any of these is tampered with, decryption fails.
 

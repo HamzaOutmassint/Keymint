@@ -296,12 +296,20 @@ export function Alert({
   );
 }
 
+/** A failed API request. The message is the server's safe error text. */
+export class ApiRequestError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error ?? "Request failed");
+  if (!response.ok) throw new ApiRequestError(payload.error ?? "Request failed", response.status);
   return payload.data as T;
 }

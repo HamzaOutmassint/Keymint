@@ -2120,6 +2120,300 @@ svg {
 .recovery-remove-link:hover {
     text-decoration: underline;
 }
+
+/* Environment projects */
+.env-mono {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.input-invalid,
+.input[aria-invalid="true"] {
+    border-color: var(--danger);
+}
+.env-project-card {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.env-project-card:hover {
+    border-color: var(--border-strong);
+}
+.env-project-card-copy {
+    display: grid;
+    min-width: 0;
+    gap: 3px;
+}
+.env-project-card-copy strong {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+    color: var(--text);
+    font-size: 0.9375rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.env-project-envs {
+    overflow: hidden;
+    color: var(--subtle);
+    font-size: 0.6875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.env-detail-header {
+    display: grid;
+    gap: 14px;
+    justify-items: start;
+}
+.env-detail-title {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    align-items: center;
+    gap: 12px;
+}
+.env-detail-title > div {
+    min-width: 0;
+    flex: 1;
+}
+.env-detail-title .page-title {
+    overflow-wrap: anywhere;
+}
+.env-notes {
+    white-space: pre-wrap;
+}
+.env-size-meter {
+    display: grid;
+    width: min(100%, 360px);
+    gap: 4px;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+.env-size-copy {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+}
+.env-size-meter progress {
+    width: 100%;
+    height: 6px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    background: var(--surface-muted);
+    appearance: none;
+}
+.env-size-meter progress::-webkit-progress-bar {
+    background: var(--surface-muted);
+}
+.env-size-meter progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: var(--primary);
+}
+.env-size-meter progress::-moz-progress-bar {
+    border-radius: 999px;
+    background: var(--primary);
+}
+.env-size-warn progress::-webkit-progress-value {
+    background: var(--warning);
+}
+.env-size-warn progress::-moz-progress-bar {
+    background: var(--warning);
+}
+.env-size-high progress::-webkit-progress-value,
+.env-size-over progress::-webkit-progress-value {
+    background: var(--danger);
+}
+.env-size-high progress::-moz-progress-bar,
+.env-size-over progress::-moz-progress-bar {
+    background: var(--danger);
+}
+.env-toolbar {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+}
+.env-toolbar .tab-list {
+    min-width: 0;
+}
+.env-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-transform: none;
+    white-space: nowrap;
+}
+.env-tab-count {
+    border-radius: 999px;
+    background: var(--surface-muted);
+    padding: 0 6px;
+    color: var(--muted);
+    font-size: 0.6875rem;
+}
+.env-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.env-variable-list {
+    margin: 0;
+    overflow: hidden;
+    padding: 0;
+    list-style: none;
+}
+.env-variable-row {
+    display: grid;
+    min-height: 56px;
+    grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.4fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 12px 8px 16px;
+    border-bottom: 1px solid var(--border);
+}
+.env-variable-row:last-child {
+    border-bottom: 0;
+}
+.env-key {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.8125rem;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.env-value-cell {
+    min-width: 0;
+}
+.env-masked {
+    color: var(--subtle);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    letter-spacing: 0.1em;
+    user-select: none;
+}
+.env-value-revealed {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+}
+.env-value {
+    display: block;
+    max-height: 160px;
+    overflow: auto;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    padding: 4px 8px;
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+.env-value-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.env-value-notes span {
+    border-radius: 999px;
+    background: var(--warning-soft);
+    padding: 0 7px;
+    color: var(--warning);
+    font-size: 0.6875rem;
+    font-weight: 650;
+}
+.env-value-input {
+    min-height: 96px;
+}
+.env-value-kept {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+}
+.env-secret-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+.env-secret-setting p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+.env-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.8125rem;
+}
+.env-confirm input {
+    margin-top: 3px;
+}
+.env-draft-list {
+    display: grid;
+    gap: 6px;
+    max-height: 320px;
+    margin: 0;
+    overflow: auto;
+    padding: 0;
+    list-style: none;
+}
+.env-draft-row {
+    display: grid;
+    grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr) auto;
+    align-items: center;
+    gap: 6px;
+}
+.env-draft-value {
+    min-height: 38px;
+    resize: vertical;
+}
+span.env-draft-value {
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+}
+.env-footer-start {
+    margin-right: auto;
+}
+@media (max-width: 680px) {
+    .env-variable-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .env-value-cell {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+    .env-draft-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .env-draft-row .env-draft-value {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+}
+@media print {
+    /* Revealed values and import previews must not end up on paper or in PDFs. */
+    .env-value-revealed,
+    .env-draft-list,
+    .env-value-input {
+        visibility: hidden;
+    }
+}
 @media (max-width: 560px) {
     .recovery-draft-list {
         grid-template-columns: 1fr;
@@ -2506,7 +2800,8 @@ svg {
         z-index: 50;
         display: grid;
         height: 64px;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-auto-columns: minmax(0, 1fr);
+        grid-auto-flow: column;
         align-items: center;
         border: 1px solid var(--border);
         border-radius: 15px;

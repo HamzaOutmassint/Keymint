@@ -79,6 +79,7 @@ describe("canonical authenticated metadata", () => {
     ["user id", (header: ReturnType<typeof aad>) => { header.ownerId = OTHER_OWNER; header.userId = OTHER_OWNER; }],
     ["record id", (header: ReturnType<typeof aad>) => { header.recordId = OTHER_RECORD_ID; }],
     ["record type", (header: ReturnType<typeof aad>) => { header.recordType = "category"; }],
+    ["record type to envProject", (header: ReturnType<typeof aad>) => { header.recordType = "envProject"; }],
   ] as const)("fails AES-GCM authentication when %s changes", async (_label, mutate) => {
     const vaultKey = generateVaultKey();
     const envelope = await encryptVaultRecord({ vaultKey, protected: aad(), payload: payload() });

@@ -22,6 +22,13 @@ export const ACTIVITY_DESCRIPTIONS = {
   EMAIL_CHANGE_CANCELLED: "Cancelled a pending account email change.",
   VAULT_EXPORTED: "Exported the encrypted vault.",
   VAULT_IMPORTED: "Imported an encrypted vault.",
+  ENV_PROJECT_CREATED: "Created an environment project.",
+  ENV_PROJECT_UPDATED: "Updated an environment project.",
+  ENV_PROJECT_DELETED: "Deleted an environment project.",
+  ENV_VALUE_REVEALED: "Revealed an environment variable value.",
+  ENV_VALUE_COPIED: "Copied an environment variable value.",
+  ENV_FILE_COPIED: "Copied an environment as a .env file.",
+  ENV_FILE_IMPORTED: "Imported variables from a .env file.",
 } as const;
 
 export type ActivityAction = keyof typeof ACTIVITY_DESCRIPTIONS;

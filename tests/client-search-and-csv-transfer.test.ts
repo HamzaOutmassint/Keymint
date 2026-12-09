@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { searchVault, type VaultSnapshot } from "@/features/vault/data";
 import { parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
@@ -15,7 +16,7 @@ const credential: Credential = {
   lastViewed: null, category,
 };
 const snapshot: VaultSnapshot = {
-  cursor: "1", envelopes: [], payloads: [], categories: [category], credentials: [credential], payloadById: new Map(),
+  cursor: "1", envelopes: [], payloads: [], categories: [category], credentials: [credential], envProjects: [], payloadById: new Map(),
 };
 
 describe("local decrypted search", () => {
@@ -23,7 +24,7 @@ describe("local decrypted search", () => {
     expect(searchVault(snapshot, query).credentials.map((item) => item.id)).toEqual(["cred-local"]);
   });
   it("returns no material for a blank query", () => {
-    expect(searchVault(snapshot, "  ")).toEqual({ credentials: [], categories: [], recent: [] });
+    expect(searchVault(snapshot, "  ")).toEqual({ credentials: [], categories: [], envProjects: [], recent: [] });
   });
 });
 
@@ -38,6 +39,14 @@ describe("local CSV import/export", () => {
       notes: "tax notes", category: "Finance", favorite: "false",
     }]);
   });
+  it("exports credentials only, never environment variables", () => {
+    const settings = readFileSync("app/(vault)/settings/page.tsx", "utf8");
+    const calls = settings.match(/serializeCredentialCsv\([^)]*\)/g) ?? [];
+    expect(calls).toEqual(["serializeCredentialCsv(vault.data.credentials)"]);
+    const csv = serializeCredentialCsv(snapshot.credentials);
+    expect(csv.split("\n")[0]).not.toMatch(/environment|variable|project/i);
+  });
+
   it("rejects non-canonical headers and malformed quoted fields", () => {
     expect(() => parseCredentialCsv("password,name\nsecret,item\n")).toThrow(/header/);
     expect(() => parseCredentialCsv('name,username,email,website,password,notes,category,favorite\n"unterminated')).toThrow(/unterminated/);

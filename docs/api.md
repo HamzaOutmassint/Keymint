@@ -69,7 +69,7 @@ Sensitive responses are sent with `Cache-Control: no-store`.
 |---|---|---|---|
 | `PATCH` | `/api/profile` | `{ name, image? }` | Updates the profile only. Email cannot be changed here. |
 | `GET` | `/api/logs` | `?q=&page=` | 25 entries per page. The search text is capped at 200 characters. |
-| `POST` | `/api/logs/event` | `{ action: "LOGIN" \| "LOGOUT" }` | 10 requests per minute |
+| `POST` | `/api/logs/event` | `{ action }`, one of the client actions listed in [`app/api/logs/event/route.ts`](../app/api/logs/event/route.ts) | 10 requests per minute. The server stores a fixed description for each action; the request carries no names, keys, or values. |
 | `GET` | `/api/logs/export` | None | Downloads up to 10,000 entries as JSON |
 
 ## Account security
@@ -154,7 +154,7 @@ A record envelope looks like this:
     "userId": "<session user id>",
     "vaultId": "<uuid v4>",
     "recordId": "<id>",
-    "recordType": "credential | category | vaultSettings | vaultActivity | tombstone",
+    "recordType": "credential | category | vaultSettings | vaultActivity | envProject | tombstone",
     "keyVersion": 1,
     "revision": "1",
     "state": "active | deleted"

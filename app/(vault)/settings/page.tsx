@@ -15,10 +15,12 @@ import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 import { authClient, useSession } from "@/lib/auth-client";
 import { MAX_IMPORT_CONTENT_BYTES } from "@/lib/import-policy";
-import { canonicalizeJson, MAX_BACKUP_FILE_BYTES, parseBackup, serializeBackup, type CategoryPayloadV1, type CredentialPayloadV1, type VaultPayload, type VaultPayloadBase, type WrappedVaultKeyEnvelope } from "@/lib/vault-crypto";
+import { canonicalizeJson, MAX_BACKUP_FILE_BYTES, parseBackup, serializeBackup, type VaultPayload, type WrappedVaultKeyEnvelope } from "@/lib/vault-crypto";
 import { vaultCryptoClient } from "@/features/vault/crypto-client";
 import { downloadVaultRecoveryMaterial } from "@/features/vault/unlock-client";
 import { useVaultData, useVaultMutations } from "@/features/vault/data";
+import { importBackupPayloads } from "@/features/vault/backup-import";
+import { chunkRecords } from "@/features/vault/record-batches";
 import { downloadLocalFile, parseCredentialCsv, serializeCredentialCsv } from "@/features/vault/transfer";
 import { credentialSchema } from "@/features/credentials/schemas";
 import { SecurityCenter } from "@/features/settings/security-center";
@@ -355,9 +357,11 @@ function SettingsDialogs({
           });
           setRotationId(nextRotationId);
         }
-        for (let index = 0; index < vault.data.envelopes.length; index += 100) {
+        // Batches are bounded by size as well as count, so large records
+        // (for example environment projects) stay under the request cap.
+        for (const batch of chunkRecords(vault.data.envelopes.map((envelope) => ({ envelope })))) {
           const records = await vaultCryptoClient.rotateRecordEnvelopes(
-            vault.data.envelopes.slice(index, index + 100),
+            batch.map((item) => item.envelope),
           );
           await api("/api/v2/vault/rotation/records", {
             method: "PUT",
@@ -453,38 +457,11 @@ function SettingsDialogs({
             }
             payloads = await vaultCryptoClient.openBackup(parsedBackup, { type: "passphrase", passphrase: values.passphrase ?? "" });
           }
-          const categoryMap = new Map<string, string>();
-          const recordMap = new Map<string, string>();
-          for (const payload of payloads.filter((item): item is CategoryPayloadV1 => item.type === "category")) {
-            const existing = vault.data.categories.find((item) => item.name.toLocaleLowerCase() === payload.value.name.toLocaleLowerCase());
-            const saved = existing ?? await vaultMutations.saveCategory(payload.value);
-            categoryMap.set(payload.id, saved.id);
-            recordMap.set(payload.id, saved.id);
-          }
-          for (const payload of payloads.filter((item): item is CredentialPayloadV1 => item.type === "credential")) {
-            const existing = vault.data.credentials.find((item) =>
-              item.name.toLocaleLowerCase() === payload.value.name.toLocaleLowerCase() &&
-              item.username.toLocaleLowerCase() === payload.value.username.toLocaleLowerCase());
-            if (existing && values.strategy === "skip") {
-              recordMap.set(payload.id, existing.id);
-              continue;
-            }
-            const saved = await vaultMutations.saveCredential({
-              ...payload.value,
-              categoryId: payload.value.categoryId ? categoryMap.get(payload.value.categoryId) ?? null : null,
-            }, existing?.id);
-            recordMap.set(payload.id, saved.id);
-          }
-          for (const payload of payloads.filter((item): item is VaultPayloadBase => item.type === "vaultSettings" || item.type === "vaultActivity")) {
-            const existing = payload.type === "vaultSettings"
-              ? vault.data.payloads.find((item) => item.type === "vaultSettings")
-              : undefined;
-            if (existing && values.strategy === "skip") continue;
-            const value = payload.type === "vaultActivity"
-              ? { ...payload.value, recordId: typeof payload.value.recordId === "string" ? recordMap.get(payload.value.recordId) ?? null : null }
-              : payload.value;
-            await vaultMutations.saveRecord(payload.type, value, existing?.id);
-          }
+          await importBackupPayloads(payloads, {
+            snapshot: vault.data,
+            strategy: values.strategy === "skip" ? "skip" : "overwrite",
+            mutations: vaultMutations,
+          });
         }
         await logClientActivity("VAULT_IMPORTED");
         toast.success("Vault import encrypted and stored");
@@ -664,8 +641,8 @@ function SettingsDialogs({
           {values.format === "csv" && (
             <Alert variant="danger">
               CSV exports decrypted data. Store it securely and delete it when
-              you are finished. CSV does not include saved recovery codes; use an
-              encrypted backup to keep them.
+              you are finished. CSV does not include saved recovery codes or
+              environment projects; use an encrypted backup to keep them.
             </Alert>
           )}
           {values.format === "json" && (
@@ -757,8 +734,8 @@ function SettingsDialogs({
                 setValues({ ...values, strategy: event.target.value })
               }
             >
-              <option value="skip">Skip existing credentials</option>
-              <option value="replace">Replace existing credentials</option>
+              <option value="skip">Skip existing items</option>
+              <option value="replace">Replace existing items</option>
             </select>
           </FormField>
         </>

@@ -30,6 +30,7 @@ It is built with Next.js, TypeScript, Better Auth, Prisma, and PostgreSQL.
 - **Vault Key rotation.** Re-encrypt the whole vault with a new key in the browser, and resume if interrupted.
 - **Backups and import.** Encrypted `.kmvault` backups, protected by a passphrase or by your Recovery Key, plus CSV import and export.
 - **Third-party recovery codes.** Upload or paste the 2FA recovery codes a service gives you, keep them encrypted inside the matching credential, and mark each one as used.
+- **Environment variables.** Keep each project's variables, grouped by environment, encrypted in the vault. Import a `.env` file in the browser, reveal values one at a time, and copy an environment as `.env` text.
 - **Everyday tools.** Folders, favourites, local-only search (`Ctrl/⌘ + K`), a password generator, and an activity log.
 
 ## Quick start

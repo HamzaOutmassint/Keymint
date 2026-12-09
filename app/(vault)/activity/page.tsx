@@ -30,10 +30,14 @@ const iconFor: Record<string, typeof ViewIcon> = {
   PASSWORD_COPIED: ViewIcon,
   RECOVERY_CODES_VIEWED: ViewIcon,
   RECOVERY_CODE_COPIED: ViewIcon,
+  ENV_VALUE_REVEALED: ViewIcon,
+  ENV_VALUE_COPIED: ViewIcon,
+  ENV_FILE_COPIED: ViewIcon,
   LOGIN: Login03Icon,
   FAILED_LOGIN: Alert02Icon,
   FAILED_MASTER_VERIFICATION: Alert02Icon,
   PASSWORD_EDITED: Edit02Icon,
+  ENV_PROJECT_UPDATED: Edit02Icon,
   CATEGORY_CREATED: FolderAddIcon,
 };
 function groupDate(value: string) {

@@ -10,5 +10,6 @@ export * from "./backups";
 export * from "./crypto";
 export * from "./encoding";
 export * from "./records";
+export * from "./record-types";
 export * from "./unlock";
 export type * from "./types";

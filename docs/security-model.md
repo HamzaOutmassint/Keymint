@@ -57,6 +57,7 @@ The Argon2id parameters are part of a versioned profile. Changing them requires 
 | Item | Limit |
 |---|---|
 | Plaintext of one record | 64 KiB |
+| Environment project | One record (64 KiB): up to 20 environments, 500 variables per environment |
 | Records per vault, tombstones included | 2,500 |
 | Backup file | 96 MiB file, 64 MiB decrypted archive, 10,000 records |
 | CSV import | 4 MB, 500 credentials |
@@ -77,7 +78,7 @@ Some protections depend on the browser and the operating system, and cannot be g
 
 - **Clipboard clearing.** Keymint tries to clear a copied password after 30 seconds, but the operating system or a clipboard manager may keep a copy.
 - **Memory erasure.** JavaScript cannot guarantee that keys are erased from memory. The worker is terminated on lock to limit exposure.
-- **CSV exports** are plaintext by design. Prefer encrypted `.kmvault` backups. CSV leaves out third-party recovery codes.
+- **CSV exports** are plaintext by design. Prefer encrypted `.kmvault` backups. CSV leaves out third-party recovery codes and environment projects.
 
 ## Third-party recovery codes
 
@@ -87,6 +88,28 @@ Recovery codes for other services are stored in an optional `recoveryCodes` fiel
 - Records are strictly validated. A set holds 1 to 64 unique codes of up to 128 characters, without control characters. When a credential has no codes, the field is left out entirely, so records written before this feature are unchanged.
 - The activity log records only that codes were viewed (`RECOVERY_CODES_VIEWED`) or copied (`RECOVERY_CODE_COPIED`), never the codes themselves.
 - Copied codes use the same best-effort 30-second clipboard clearing as passwords.
+
+## Environment variable projects
+
+Each project is one `envProject` record, encrypted like every other record. Its name, notes, environments, variable names, and values are all inside the ciphertext. Marking a variable as not secret only changes whether the value is masked on screen; it is encrypted either way.
+
+What the server can see:
+
+- that a record is an `envProject`, because the record type is part of the authenticated header, so it can count your projects;
+- each record's size, revision, and timestamps, which reveal roughly how large a project is and when it changed;
+- activity events such as `ENV_VALUE_REVEALED`, which have fixed descriptions and never contain a project name, key, or value.
+
+It cannot see which project you opened: the selection is kept in the URL fragment, which is never sent to the server.
+
+In the browser:
+
+- **Masked values are not in the page.** A hidden value is rendered as eight fixed dots, so neither the value nor its length is in the DOM. Editing a secret starts with the value hidden, and showing it is logged.
+- **Revealed values hide themselves** after 30 seconds, when the tab is hidden, when you switch environment or project, and when the vault locks. Printing hides them too.
+- **Fields opt out of autofill and writing tools.** They are plain text fields, never password fields, and carry the attributes that tell browsers, password managers, grammar checkers, and translators to ignore them. Mobile keyboards may still learn what you type.
+- **Imports stay local.** A `.env` file or pasted text, up to 128 KiB, is parsed in the browser. Files must be valid UTF-8, so a damaged file is rejected instead of silently changing a secret. Rejected lines are reported by line number only, never by content. Variables are never expanded.
+- **"Copy as .env" writes to the clipboard only.** There is no plaintext download. The output never uses backticks and never puts `$`, a backtick, or a backslash inside double quotes, so sourcing it in a shell cannot run a command. Values that cannot be written safely are left out and listed for copying one at a time. Copying a production-like environment needs an extra confirmation. Clipboard clearing is best-effort, and clipboard history may keep a copy.
+
+Reveal and copy events are logged at most once per project per minute, because the event endpoint accepts 10 events a minute. The browser reports these events, so treat them as an advisory record: a modified client could skip them.
 
 ## Known limitations and future work
 

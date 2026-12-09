@@ -6,6 +6,7 @@ import {
   DashboardSquare01Icon,
   Search01Icon,
   FolderLibraryIcon,
+  CodeFolderIcon,
   Activity01Icon,
   Settings01Icon,
   Add01Icon,
@@ -26,6 +27,7 @@ const nav = [
   { href: "/dashboard", label: "Dashboard", icon: DashboardSquare01Icon },
   { href: "/search", label: "Search", icon: Search01Icon },
   { href: "/categories", label: "Categories", icon: FolderLibraryIcon },
+  { href: "/projects", label: "Projects", icon: CodeFolderIcon },
   { href: "/activity", label: "Activity Logs", icon: Activity01Icon },
   { href: "/settings", label: "Settings", icon: Settings01Icon },
 ];
