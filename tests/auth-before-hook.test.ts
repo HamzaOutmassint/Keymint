@@ -46,7 +46,7 @@ beforeEach(() => {
 });
 
 describe("password attempt limit", () => {
-  it.each(["/change-password", "/two-factor/disable", "/two-factor/get-totp-uri", "/two-factor/generate-backup-codes"])(
+  it.each(["/change-password", "/two-factor/disable", "/two-factor/generate-backup-codes"])(
     "limits %s per account",
     async (path) => {
       await run(path, { session: withoutTwoFactor, password: "pw" });

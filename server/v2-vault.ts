@@ -205,17 +205,24 @@ function replacementData(wrapper: WrappedVaultKeyEnvelope) {
   };
 }
 
+/** Serialize vault changes before reading or modifying wrappers and rotation state. */
+export async function lockVaultForWrite(tx: Prisma.TransactionClient, userId: string) {
+  const [vault] = await tx.$queryRaw<Array<{ id: string; currentKeyVersion: number; syncSequence: number }>>`
+    SELECT "id", "currentKeyVersion", "syncSequence"
+    FROM "Vault" WHERE "userId" = ${userId} AND "protocolVersion" = 2
+    FOR UPDATE
+  `;
+  if (!vault) throw new ApiError(409, "Vault setup is required");
+  return vault;
+}
+
 /** Compare-and-swaps only the master wrapper; no record table is read or written. */
 export async function replaceMasterWrapper(
   userId: string,
   submitted: unknown,
 ): Promise<WrappedVaultKeyEnvelope> {
   return prisma.$transaction(async (tx) => {
-    const vault = await tx.vault.findUnique({
-      where: { userId, protocolVersion: 2 },
-      select: { id: true, currentKeyVersion: true },
-    });
-    if (!vault) throw new ApiError(409, "Vault setup is required");
+    const vault = await lockVaultForWrite(tx, userId);
     const current = await tx.vaultKeyEnvelope.findUnique({
       where: {
         vaultId_keyVersion_purpose: {
@@ -241,6 +248,7 @@ export async function replaceMasterWrapper(
       data: replacementData(wrapper),
     });
     if (changed.count !== 1) throw new ApiError(409, "Wrapper revision conflict");
+    await tx.vaultKeyRotation.deleteMany({ where: { vaultId: vault.id, ownerId: userId } });
     return wrapper;
   });
 }
@@ -255,11 +263,7 @@ export async function replaceRecoveryWrappers(
   recoveryWrapper: WrappedVaultKeyEnvelope;
 }> {
   return prisma.$transaction(async (tx) => {
-    const vault = await tx.vault.findUnique({
-      where: { userId, protocolVersion: 2 },
-      select: { id: true, currentKeyVersion: true },
-    });
-    if (!vault) throw new ApiError(409, "Vault setup is required");
+    const vault = await lockVaultForWrite(tx, userId);
     const current = await tx.vaultKeyEnvelope.findMany({
       where: {
         vaultId: vault.id,
@@ -293,6 +297,7 @@ export async function replaceRecoveryWrappers(
     if (masterChanged.count !== 1 || recoveryChanged.count !== 1) {
       throw new ApiError(409, "Wrapper revision conflict");
     }
+    await tx.vaultKeyRotation.deleteMany({ where: { vaultId: vault.id, ownerId: userId } });
     return { masterWrapper, recoveryWrapper };
   });
 }
@@ -419,9 +424,14 @@ export function validateMutationRecord(
   if (
     record.protected.ownerId !== ownerId ||
     record.protected.vaultId !== vaultId ||
-    record.protected.keyVersion !== keyVersion ||
+    record.protected.keyVersion > keyVersion ||
     record.protected.envelopeVersion !== 2 ||
     record.protected.encryptionVersion !== 2
   ) throw new ApiError(422, "Encrypted record routing metadata does not match the vault");
+  if (record.protected.keyVersion < keyVersion) throw vaultKeyChanged();
   return record;
+}
+
+export function vaultKeyChanged() {
+  return new ApiError(409, "Vault key changed. Save any unsaved input, then reload and unlock the vault before retrying.");
 }

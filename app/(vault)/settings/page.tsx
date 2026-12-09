@@ -10,7 +10,7 @@ import {
   Upload01Icon,
   UserIcon,
 } from "@hugeicons/core-free-icons";
-import { Alert, Button, FormField, Modal, api } from "@/components/ui";
+import { Alert, ApiRequestError, Button, FormField, Modal, api } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 import { authClient, useSession } from "@/lib/auth-client";
@@ -477,7 +477,13 @@ function SettingsDialogs({
       }
       finish();
     } catch (error) {
-      toast.error((error as Error).message);
+      if (dialog === "rotate" && rotationRecoveryKey && error instanceof ApiRequestError &&
+          [404, 409].includes(error.status)) {
+        finish();
+        toast.error("Rotation is no longer available. Reload and check the current vault before relying on the new Recovery Key.");
+      } else {
+        toast.error((error as Error).message);
+      }
     } finally {
       setBusy(false);
     }

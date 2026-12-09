@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { VaultRecordEnvelope } from "@/lib/vault-crypto";
 import { MAX_VAULT_RECORDS, VAULT_SYNC_PAGE_SIZE } from "@/lib/vault-limits";
 import { ApiError } from "@/server/http";
-import { serializeVaultRecord, validateMutationRecord } from "@/server/v2-vault";
+import { serializeVaultRecord, validateMutationRecord, vaultKeyChanged } from "@/server/v2-vault";
 
 type EncryptedMutationItem = {
   expectedRevision: string | null;
@@ -154,11 +154,12 @@ export async function applyEncryptedRecordMutation(options: {
     return await prisma.$transaction(async (transaction) => {
       // Updating the owning vault first serializes quota and revision checks
       // for this account. Any later error rolls this increment back.
-      const advanced = await transaction.vault.update({
-        where: { id: vault.id, userId: options.userId },
+      const [advanced] = await transaction.vault.updateManyAndReturn({
+        where: { id: vault.id, userId: options.userId, currentKeyVersion: vault.currentKeyVersion },
         data: { syncSequence: { increment: 1 } },
         select: { syncSequence: true },
       });
+      if (!advanced) throw vaultKeyChanged();
       // A concurrent request with this idempotency key may have committed
       // while this transaction was waiting for the vault row lock.
       const concurrentReplay = await transaction.vaultMutation.findUnique({

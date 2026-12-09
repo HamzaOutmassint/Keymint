@@ -40,6 +40,8 @@ type PendingRecovery = {
 };
 
 type PendingKeyRotation = {
+  sourceKeyVersion: number;
+  sourceMasterWrapRevision: string;
   newVaultKey: Uint8Array;
   masterWrapper: WrappedVaultKeyEnvelope;
   recoveryWrapper: WrappedVaultKeyEnvelope;
@@ -312,7 +314,8 @@ export class VaultCryptoRuntime {
     this.abortKeyRotation();
     const newVaultKey = generateVaultKey();
     const recovery = await generateRecoveryKey();
-    const targetKeyVersion = context.keyVersion + 1;
+    const { keyVersion: sourceKeyVersion, masterWrapRevision: sourceMasterWrapRevision } = context;
+    const targetKeyVersion = sourceKeyVersion + 1;
     try {
       const [masterWrapper, recoveryWrapper] = await Promise.all([
         createMasterVaultKeyWrapper({
@@ -334,6 +337,7 @@ export class VaultCryptoRuntime {
       ]);
       this.pendingKeyRotation = {
         newVaultKey, masterWrapper, recoveryWrapper,
+        sourceKeyVersion, sourceMasterWrapRevision,
         recoverySecret: recovery.recoverySecret, confirmed: false,
       };
       return { recoveryKey: recovery.formatted, targetKeyVersion };
@@ -345,6 +349,8 @@ export class VaultCryptoRuntime {
 
   /** Verifies the one-time Recovery Key before any rotated ciphertext is staged. */
   async confirmKeyRotation(recoveryKey: string): Promise<{
+    sourceKeyVersion: number;
+    sourceMasterWrapRevision: string;
     masterWrapper: WrappedVaultKeyEnvelope;
     recoveryWrapper: WrappedVaultKeyEnvelope;
   }> {
@@ -357,7 +363,12 @@ export class VaultCryptoRuntime {
       opened = await openRecoveryVaultKeyWrapper(entered, pending.recoveryWrapper);
       if (!constantTimeEqual(opened, pending.newVaultKey)) throw new AuthenticationError();
       pending.confirmed = true;
-      return { masterWrapper: pending.masterWrapper, recoveryWrapper: pending.recoveryWrapper };
+      return {
+        sourceKeyVersion: pending.sourceKeyVersion,
+        sourceMasterWrapRevision: pending.sourceMasterWrapRevision,
+        masterWrapper: pending.masterWrapper,
+        recoveryWrapper: pending.recoveryWrapper,
+      };
     } finally {
       secureErase(entered, opened);
     }

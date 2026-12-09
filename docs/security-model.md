@@ -65,12 +65,12 @@ The Argon2id parameters are part of a versioned profile. Changing them requires 
 ## Account security controls
 
 - Registration is closed by default, and new accounts must verify their email address.
-- TOTP secrets and recovery codes are encrypted at rest. Each accepted TOTP code can only be used once.
+- TOTP secrets and recovery codes are encrypted at rest. Each accepted sign-in TOTP code can only be used once. The setup URI is shown for a new enrollment; the active seed cannot be retrieved.
 - Passkeys require user verification. Removing a passkey requires the login password.
 - When two-factor authentication is on, replacing or turning off the authenticator, regenerating recovery codes, and adding a passkey also need a current authenticator code or an unused recovery code. The code is checked after the password, so a mistyped password does not use it up.
 - Changing the Master Password, rotating the Vault Key, and exporting the vault need the current Master Password, checked locally against the stored master wrapper. Knowing the login password of an unlocked browser is not enough.
 - Changing or removing a factor signs out other sessions and trusted devices. Changing the login password also invalidates pending password-reset links and sends an email.
-- Password confirmations are rate-limited to 5 attempts per 5 minutes per account, on Keymint's routes and on Better Auth's password-checking routes (`/change-password`, `/two-factor/disable`, `/two-factor/get-totp-uri`, `/two-factor/generate-backup-codes`). Second-factor confirmations have their own limit of 5 attempts per 5 minutes.
+- Password confirmations are rate-limited to 5 attempts per 5 minutes per account, on Keymint's routes and on Better Auth's password-checking routes (`/change-password`, `/two-factor/disable`, `/two-factor/generate-backup-codes`). Second-factor confirmations have their own limit of 5 attempts per 5 minutes.
 - Sign-ins, sign-outs and security changes are written to the activity log by the server. The browser cannot add those entries.
 - Email change tokens are single-use, expire after one hour, and are stored only as SHA-256 hashes.
 - Forwarded client IP addresses are ignored unless `TRUSTED_PROXY_CIDRS` is set. Stored IP addresses are reduced to coarse ranges.

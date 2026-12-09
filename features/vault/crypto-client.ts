@@ -93,6 +93,8 @@ export class VaultCryptoClient {
 
   confirmKeyRotation(recoveryKey: string) {
     return this.request<{
+      sourceKeyVersion: number;
+      sourceMasterWrapRevision: string;
       masterWrapper: WrappedVaultKeyEnvelope;
       recoveryWrapper: WrappedVaultKeyEnvelope;
     }>("confirmKeyRotation", { recoveryKey });

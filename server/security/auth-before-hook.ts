@@ -8,7 +8,6 @@ import { logActivityBestEffort } from "@/server/activity";
 export const PASSWORD_CHECK_PATHS = new Set([
   "/change-password",
   "/two-factor/disable",
-  "/two-factor/get-totp-uri",
   "/two-factor/generate-backup-codes",
 ]);
 

@@ -185,12 +185,12 @@ A record envelope looks like this:
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/api/v2/vault/rotation` | Read the current rotation checkpoint |
-| `POST` | `/api/v2/vault/rotation` | Begin or restart a rotation with new wrappers. Needs a recent sign-in. |
+| `POST` | `/api/v2/vault/rotation` | Begin or restart a rotation with new wrappers, `sourceKeyVersion`, and `sourceMasterWrapRevision`. Needs a recent sign-in. |
 | `PUT` | `/api/v2/vault/rotation/records` | Stage up to 100 re-encrypted records. Safe to retry. |
 | `POST` | `/api/v2/vault/rotation/commit` | Swap the records, wrappers, and key version atomically. Needs a recent sign-in. |
 | `DELETE` | `/api/v2/vault/rotation?rotationId=…` | Abort and discard the staged data |
 
-Any normal vault write during a rotation invalidates it, and the commit is then rejected without changing the live key.
+A record write makes the rotation snapshot stale. A Master Password or recovery wrapper change discards the pending rotation. Neither allows an outdated rotation to replace the live vault.
 
 ## Better Auth routes
 
