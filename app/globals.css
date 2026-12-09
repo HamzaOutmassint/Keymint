@@ -840,6 +840,14 @@ svg {
     color: var(--muted);
     font-size: 0.875rem;
 }
+.pagination-size {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.pagination-size .select {
+    width: auto;
+}
 
 /* Dashboard and data presentation */
 .stats-grid {
