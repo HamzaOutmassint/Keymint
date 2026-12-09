@@ -29,3 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `.env` import preview's **Secret** setting now applies when overwriting an existing variable.
 - Replacing an environment from an import, or deleting an environment, is refused when another tab added variables the user did not see.
 - A value shown with **Show current value** in the variable editor hides again after 30 seconds or when the tab is hidden, unless it is being edited.
+- Changing the Master Password, rotating the Vault Key, and exporting the vault (CSV or encrypted) now ask for the current Master Password. Before, someone at an unlocked browser who knew only the login password could do all three.
+- With two-factor authentication on, replacing or turning off the authenticator, regenerating recovery codes, and adding a passkey now need a current authenticator code or an unused recovery code, as well as the login password.
+- Better Auth's password-checking routes (`/change-password`, `/two-factor/disable`, `/two-factor/get-totp-uri`, `/two-factor/generate-backup-codes`) now share the per-account limit of 5 attempts per 5 minutes that Keymint's own routes use.
+- Changing the login password now sends a security email and invalidates pending password-reset links.
+- Sign-ins, sign-outs and security changes are logged by the server. The browser can no longer add `LOGIN` or `LOGOUT` entries, and security changes are no longer logged twice.

@@ -75,4 +75,29 @@ describe("local vault unlock integration", () => {
     expect(requests).toHaveLength(1);
     runtime.lock();
   }, 30_000);
+
+  it("confirms the current Master Password without changing the unlocked state", async () => {
+    const runtime = new VaultCryptoRuntime();
+    await expect(runtime.verifyMasterPassword(MASTER_PASSWORD)).rejects.toThrow("locked");
+    await runtime.unlock(material, MASTER_PASSWORD);
+
+    await expect(runtime.verifyMasterPassword(MASTER_PASSWORD)).resolves.toBeUndefined();
+    await expect(runtime.verifyMasterPassword("Incorrect Master Password!")).rejects.toThrow(
+      "The current Master Password is incorrect",
+    );
+    expect(runtime.isUnlocked()).toBe(true);
+    runtime.lock();
+  }, 30_000);
+
+  it("checks against the new Master Password after a change", async () => {
+    const runtime = new VaultCryptoRuntime();
+    await runtime.unlock(material, MASTER_PASSWORD);
+    const next = "A different Master Password 2026!";
+    const wrapper = await runtime.createMasterRewrap(next);
+    await runtime.adoptMasterRewrap(next, wrapper);
+
+    await expect(runtime.verifyMasterPassword(next)).resolves.toBeUndefined();
+    await expect(runtime.verifyMasterPassword(MASTER_PASSWORD)).rejects.toThrow("incorrect");
+    runtime.lock();
+  }, 60_000);
 });

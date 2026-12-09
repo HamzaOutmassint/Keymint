@@ -116,6 +116,10 @@ export class VaultCryptoClient {
     return this.request<VaultPayload[]>("decryptRecords", records);
   }
 
+  verifyMasterPassword(masterPassword: string) {
+    return this.request<{ verified: true }>("verifyMasterPassword", { masterPassword });
+  }
+
   openRecords(records: VaultRecordEnvelope[]) {
     return this.request<{ payloads: VaultPayload[]; unreadable: Array<{ id: string; revision: string }> }>("openRecords", records);
   }

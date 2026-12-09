@@ -69,7 +69,7 @@ Sensitive responses are sent with `Cache-Control: no-store`.
 |---|---|---|---|
 | `PATCH` | `/api/profile` | `{ name, image? }` | Updates the profile only. Email cannot be changed here. |
 | `GET` | `/api/logs` | `?q=&page=` | 25 entries per page. The search text is capped at 200 characters. |
-| `POST` | `/api/logs/event` | `{ action }`, one of the client actions listed in [`app/api/logs/event/route.ts`](../app/api/logs/event/route.ts) | 10 requests per minute. The server stores a fixed description for each action; the request carries no names, keys, or values. |
+| `POST` | `/api/logs/event` | `{ action }`, one of the client actions listed in [`app/api/logs/event/route.ts`](../app/api/logs/event/route.ts) | 10 requests per minute. The server stores a fixed description for each action; the request carries no names, keys, or values. Sign-ins, sign-outs and security changes are not accepted here: the server logs them itself. |
 | `GET` | `/api/logs/export` | None | Downloads up to 10,000 entries as JSON |
 
 ## Account security
@@ -77,7 +77,7 @@ Sensitive responses are sent with `Cache-Control: no-store`.
 | Method | Route | Body | Notes |
 |---|---|---|---|
 | `POST` | `/api/security/reauth` | `{ password }` | Confirms the login password and refreshes the session's sign-in time |
-| `POST` | `/api/security/totp/enrollment` | `{ password }` | Starts TOTP enrollment. Returns the URI, recovery codes, and expiry. |
+| `POST` | `/api/security/totp/enrollment` | `{ password, secondFactor? }` | Starts TOTP enrollment. Returns the URI, recovery codes, and expiry. `secondFactor` (a current authenticator code or a recovery code) is required to replace an active authenticator. |
 | `PUT` | `/api/security/totp/enrollment` | `{ code }` | Activates the pending factor and signs out other sessions |
 | `POST` | `/api/security/passkeys/delete` | `{ id, password }` | Deletes a passkey and signs out other sessions |
 | `GET` | `/api/security/email-change/request` | None | Returns the pending email change, if any |
@@ -201,3 +201,9 @@ These are served by the catch-all `/api/auth/[...all]` handler and used through 
 - listing and revoking sessions.
 
 Better Auth's own email-change, TOTP-enable, and passkey-delete endpoints are **disabled**. Keymint's security routes above replace them.
+
+Keymint adds hooks to some of these routes ([`server/security/auth-before-hook.ts`](../server/security/auth-before-hook.ts)):
+
+- `/change-password`, `/two-factor/disable`, `/two-factor/get-totp-uri`, and `/two-factor/generate-backup-codes` count toward the per-account limit of 5 password attempts per 5 minutes.
+- When two-factor authentication is on, `/two-factor/disable`, `/two-factor/generate-backup-codes`, and `/passkey/verify-registration` need a current authenticator code or an unused recovery code in the `keymint-second-factor` request header. Pass it with `fetchOptions: { headers }` on the `authClient` call.
+- Sign-ins, sign-outs, and successful security changes are written to the activity log.

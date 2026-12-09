@@ -14,7 +14,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Icon } from "./icons";
 import { Logo } from "./logo";
-import { Button, IconButton, api } from "./ui";
+import { Button, IconButton } from "./ui";
 import { useVaultStore } from "@/features/vault/store";
 import { CredentialFormModal } from "@/features/credentials/credential-form-modal";
 import { CredentialSearchModal } from "@/features/credentials/credential-search-modal";
@@ -65,12 +65,6 @@ export function AppShell({
     if (logoutBusy) return;
     setLogoutBusy(true);
     try {
-      await api("/api/logs/event", {
-        method: "POST",
-        body: JSON.stringify({
-          action: "LOGOUT",
-        }),
-      }).catch(() => undefined);
       await authClient.signOut();
     } finally {
       await clearSensitiveClientState(queryClient);

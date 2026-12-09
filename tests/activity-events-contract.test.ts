@@ -54,6 +54,14 @@ describe("canonical activity events", () => {
     for (const action of routeActions) expect(known.has(action)).toBe(true);
   });
 
+  it("does not let the browser log sign-ins, sign-outs or security changes it did not make", () => {
+    // The server logs these from the auth hooks and the security routes.
+    expect(routeActions).not.toContain("LOGIN");
+    expect(routeActions).not.toContain("LOGOUT");
+    expect(clientActions).not.toContain("LOGIN");
+    expect(clientActions).not.toContain("LOGOUT");
+  });
+
   it("allows the environment project events", () => {
     for (const action of [
       "ENV_PROJECT_CREATED", "ENV_PROJECT_UPDATED", "ENV_PROJECT_DELETED",

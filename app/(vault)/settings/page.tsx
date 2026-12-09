@@ -56,7 +56,6 @@ export default function SettingsPage() {
           image: profileImage ?? session.data?.user.image ?? "",
         }),
       });
-      await logClientActivity("SETTINGS_CHANGED");
     },
     onSuccess: async () => {
       toast.success("Settings saved");
@@ -304,11 +303,11 @@ function SettingsDialogs({
           revokeOtherSessions: true,
         });
         if (result.error) throw new Error(result.error.message);
-        await logClientActivity("SETTINGS_CHANGED");
         toast.success("Login password updated");
       } else if (dialog === "master") {
         if ((values.next ?? "").length < 12) throw new Error("Use a Master Password of at least 12 characters");
         if (values.next !== values.confirm) throw new Error("New Master Passwords do not match");
+        await vaultCryptoClient.verifyMasterPassword(values.currentMaster ?? "");
         await api("/api/security/reauth", {
           method: "POST",
           body: JSON.stringify({ password: values.accountPassword ?? "" }),
@@ -326,7 +325,6 @@ function SettingsDialogs({
           throw new Error("Stored Master Password wrapper did not match the local change");
         }
         await vaultCryptoClient.adoptMasterRewrap(values.next, stored.masterWrapper);
-        await logClientActivity("SETTINGS_CHANGED");
         localStorage.setItem("keymint-vault-wrapper-change", crypto.randomUUID());
         toast.success("Master Password updated; credential ciphertext was not changed");
       } else if (dialog === "rotate") {
@@ -337,6 +335,10 @@ function SettingsDialogs({
         if (!rotationRecoveryKey) {
           if ((values.next ?? "").length < 12) throw new Error("Use a Master Password of at least 12 characters");
           if (values.next !== values.confirm) throw new Error("New Master Passwords do not match");
+          // Rotation retires a key that may be exposed. Keeping the same Master
+          // Password would let a restored old wrapper open with it again.
+          if (values.next === values.currentMaster) throw new Error("Choose a new Master Password that differs from the current one");
+          await vaultCryptoClient.verifyMasterPassword(values.currentMaster ?? "");
           await api("/api/security/reauth", {
             method: "POST",
             body: JSON.stringify({ password: values.accountPassword ?? "" }),
@@ -382,13 +384,13 @@ function SettingsDialogs({
           body: JSON.stringify({ rotationId: nextRotationId }),
         });
         await vaultCryptoClient.adoptKeyRotation();
-        await logClientActivity("SETTINGS_CHANGED");
         localStorage.setItem("keymint-vault-wrapper-change", crypto.randomUUID());
         toast.success("Vault Key rotated and every record re-encrypted");
         window.location.reload();
         return;
       } else if (dialog === "export") {
         if (!vault.data) throw new Error("Unlock and synchronize the vault before exporting");
+        await vaultCryptoClient.verifyMasterPassword(values.currentMaster ?? "");
         const stamp = new Date().toISOString().slice(0, 10);
         if (values.format === "csv") {
           downloadLocalFile(serializeCredentialCsv(vault.data.credentials), "text/csv;charset=utf-8", `keymint-${stamp}.csv`);
@@ -530,6 +532,21 @@ function SettingsDialogs({
             autoFocus
             onChange={(value) => setValues({ ...values, current: value })}
           />}
+          {dialog === "master" && (
+            <>
+              <PasswordField
+                id="current-master-password-for-master-change"
+                label="Current Master Password"
+                onChange={(value) => setValues({ ...values, currentMaster: value })}
+                autoFocus
+              />
+              <PasswordField
+                id="confirm-login-password-for-master-change"
+                label="Current Login Password"
+                onChange={(value) => setValues({ ...values, accountPassword: value })}
+              />
+            </>
+          )}
           <PasswordField
             id="new-password"
             label={
@@ -539,12 +556,6 @@ function SettingsDialogs({
           />
           {dialog === "master" && (
             <>
-              <PasswordField
-                id="confirm-login-password-for-master-change"
-                label="Current Login Password"
-                onChange={(value) => setValues({ ...values, accountPassword: value })}
-                autoFocus
-              />
               <PasswordField
                 id="confirm-new-master-password"
                 label="Confirm new Master Password"
@@ -576,10 +587,15 @@ function SettingsDialogs({
                 This creates a new Vault Key, re-encrypts every record locally, and retires the old key. Keep this page open until it finishes.
               </Alert>
               <PasswordField
+                id="rotation-current-master-password"
+                label="Current Master Password"
+                onChange={(value) => setValues({ ...values, currentMaster: value })}
+                autoFocus
+              />
+              <PasswordField
                 id="rotation-login-password"
                 label="Current Login Password"
                 onChange={(value) => setValues({ ...values, accountPassword: value })}
-                autoFocus
               />
               <PasswordField
                 id="rotation-master-password"
@@ -655,6 +671,11 @@ function SettingsDialogs({
           {values.format === "json" && (
             <PasswordField id="export-passphrase" label="Backup passphrase" onChange={(passphrase) => setValues({ ...values, passphrase })} />
           )}
+          <PasswordField
+            id="export-current-master-password"
+            label="Current Master Password"
+            onChange={(currentMaster) => setValues({ ...values, currentMaster })}
+          />
           {values.format === "recovery" && (
             <FormField label="Recovery Key" htmlFor="export-recovery-key" description="The key is verified against this vault before the backup is created.">
               <textarea

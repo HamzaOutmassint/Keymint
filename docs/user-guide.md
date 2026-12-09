@@ -114,6 +114,8 @@ Open **Settings** to:
 - change your Master Password;
 - rotate your Vault Key.
 
+Changing your Master Password, rotating your Vault Key, and exporting your vault ask for your current Master Password. If two-factor authentication is on, replacing or turning off your authenticator, regenerating recovery codes, and adding a passkey also ask for a code from your authenticator app or one unused recovery code.
+
 ### Change Master Password vs. rotate Vault Key
 
 - **Change Master Password** re-encrypts only the key that protects your vault. It is fast, and it is the right choice for a routine password change.

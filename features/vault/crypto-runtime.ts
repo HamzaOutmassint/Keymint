@@ -7,6 +7,7 @@ import {
   createVaultRecordProtectedHeader,
   decryptBackup,
   decryptVaultRecord,
+  envelopeFromVaultUnlockMaterial,
   encryptBackup,
   encryptVaultRecord,
   generateRecoveryKey,
@@ -55,6 +56,8 @@ export class VaultCryptoRuntime {
     keyVersion: number;
     masterWrapRevision: string;
     recoveryWrapRevision?: string;
+    /** The current master wrapper, kept to confirm the Master Password before sensitive actions. */
+    masterWrapper?: WrappedVaultKeyEnvelope;
   } | null = null;
   private pendingSetup: PendingSetup | null = null;
   private pendingRecovery: PendingRecovery | null = null;
@@ -94,6 +97,7 @@ export class VaultCryptoRuntime {
         keyVersion: 1,
         masterWrapRevision: "1",
         recoveryWrapRevision: "1",
+        masterWrapper,
       };
       this.pendingSetup = {
         masterWrapper,
@@ -141,7 +145,28 @@ export class VaultCryptoRuntime {
       vaultId: material.wrappedVaultKey.protected.vaultId as string,
       keyVersion: material.wrappedVaultKey.protected.keyVersion as number,
       masterWrapRevision: material.wrappedVaultKey.protected.wrapRevision as string,
+      masterWrapper: envelopeFromVaultUnlockMaterial(material),
     };
+  }
+
+  /**
+   * Confirms the current Master Password by opening the current master wrapper
+   * in this worker. Sensitive actions require it, so someone at an unlocked
+   * browser who knows only the login password cannot replace the vault keys or
+   * export the vault.
+   */
+  async verifyMasterPassword(masterPassword: string): Promise<void> {
+    const { vaultKey, context } = this.requireUnlocked();
+    if (!context.masterWrapper) throw new Error("Lock and unlock the vault, then try again");
+    let opened: Uint8Array | undefined;
+    try {
+      opened = await openMasterVaultKeyWrapper(masterPassword, context.masterWrapper);
+      if (!constantTimeEqual(opened, vaultKey)) throw new AuthenticationError();
+    } catch {
+      throw new Error("The current Master Password is incorrect");
+    } finally {
+      secureErase(opened);
+    }
   }
 
   /** Rewraps the active DEK under a new Master Password without touching record ciphertext. */
@@ -176,6 +201,7 @@ export class VaultCryptoRuntime {
       opened = await openMasterVaultKeyWrapper(masterPassword, wrapper);
       if (!constantTimeEqual(opened, vaultKey)) throw new AuthenticationError();
       context.masterWrapRevision = wrapper.protected.wrapRevision;
+      context.masterWrapper = wrapper;
     } finally {
       secureErase(opened);
     }
@@ -234,6 +260,7 @@ export class VaultCryptoRuntime {
         keyVersion: header.keyVersion,
         masterWrapRevision: masterWrapper.protected.wrapRevision,
         recoveryWrapRevision: recoveryWrapper.protected.wrapRevision,
+        masterWrapper,
       };
       this.pendingRecovery = {
         masterWrapper,
@@ -382,6 +409,7 @@ export class VaultCryptoRuntime {
     context.keyVersion += 1;
     context.masterWrapRevision = "1";
     context.recoveryWrapRevision = "1";
+    context.masterWrapper = pending.masterWrapper;
     this.pendingKeyRotation = null;
   }
 

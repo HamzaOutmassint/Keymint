@@ -16,6 +16,7 @@ type WorkerRequest =
   | { id: number; operation: "adoptKeyRotation"; payload?: undefined }
   | { id: number; operation: "abortKeyRotation"; payload?: undefined }
   | { id: number; operation: "decryptRecords"; payload: Parameters<VaultCryptoRuntime["decryptRecords"]>[0] }
+  | { id: number; operation: "verifyMasterPassword"; payload: { masterPassword: string } }
   | { id: number; operation: "openRecords"; payload: Parameters<VaultCryptoRuntime["openRecords"]>[0] }
   | { id: number; operation: "encryptRecord"; payload: Parameters<VaultCryptoRuntime["encryptRecord"]>[0] }
   | { id: number; operation: "deleteRecord"; payload: { current: Parameters<VaultCryptoRuntime["deleteRecord"]>[0]; now: string } }
@@ -57,6 +58,10 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       result = { aborted: true };
     }
     else if (request.operation === "decryptRecords") result = await runtime.decryptRecords(request.payload);
+    else if (request.operation === "verifyMasterPassword") {
+      await runtime.verifyMasterPassword(request.payload.masterPassword);
+      result = { verified: true };
+    }
     else if (request.operation === "openRecords") result = await runtime.openRecords(request.payload);
     else if (request.operation === "encryptRecord") result = await runtime.encryptRecord(request.payload);
     else if (request.operation === "deleteRecord") result = await runtime.deleteRecord(request.payload.current, request.payload.now);

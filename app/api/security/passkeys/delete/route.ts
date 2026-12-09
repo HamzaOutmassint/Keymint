@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { logActivityBestEffort } from "@/server/activity";
 import {
   ApiError,
   assertSameOrigin,
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
     });
 
     notifySecurityChange(session.user.id, "passkey-removed");
+    await logActivityBestEffort(request, session.user.id, "SETTINGS_CHANGED");
     return ok({ removed: true });
   } catch (error) {
     return handleApiError(error);

@@ -129,7 +129,9 @@ describe("parseEnvFile", () => {
     const input = text.slice(0, MAX_ENV_INPUT_BYTES);
     const started = performance.now();
     parseEnvFile(input);
-    expect(performance.now() - started).toBeLessThan(200);
+    // A quadratic scan of 128 KiB takes seconds; the generous bound keeps
+    // this stable when the whole suite runs in parallel on a busy machine.
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
 

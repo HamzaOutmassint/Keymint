@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { logActivityBestEffort } from "@/server/activity";
 import { profileSchema } from "@/features/settings/schemas";
 import {
   assertSameOrigin,
@@ -21,6 +22,7 @@ export async function PATCH(request: Request) {
       },
       select: { id: true, name: true, email: true, image: true },
     });
+    await logActivityBestEffort(request, session.user.id, "SETTINGS_CHANGED");
     return ok(user);
   } catch (error) {
     return handleApiError(error);

@@ -53,8 +53,12 @@ function coarseNetwork(ip: string | null) {
   return "Unavailable";
 }
 
-function clientInfo(request: Request) {
-  const ua = request.headers.get("user-agent") ?? "Unknown";
+/** Accepts a request or bare headers (Better Auth hooks expose only headers). */
+export type ActivitySource = Request | Headers;
+
+function clientInfo(source: ActivitySource) {
+  const headers = source instanceof Headers ? source : source.headers;
+  const ua = headers.get("user-agent") ?? "Unknown";
   const browser = /Edg\//.test(ua)
     ? "Edge"
     : /Firefox\//.test(ua)
@@ -77,14 +81,14 @@ function clientInfo(request: Request) {
             : "Unknown";
   const device = /Mobile|Android|iPhone/.test(ua) ? "Mobile" : "Desktop";
   const proxyPolicy = trustedProxyIpPolicy();
-  const ip = coarseNetwork(getIP(request, {
+  const ip = coarseNetwork(getIP(headers, {
     advanced: { ipAddress: { ...proxyPolicy, ipv6Subnet: 48 } },
   } as BetterAuthOptions));
   return { browser, os, device, ip };
 }
 
 export function activityRecordData(
-  request: Request,
+  request: ActivitySource,
   userId: string,
   action: ActivityAction,
 ) {
@@ -97,7 +101,7 @@ export function activityRecordData(
 }
 
 export async function logActivity(
-  request: Request,
+  request: ActivitySource,
   userId: string,
   action: ActivityAction,
 ) {
@@ -105,4 +109,20 @@ export async function logActivity(
   await prisma.activityLog.create({
     data: activityRecordData(request, userId, action),
   });
+}
+
+/**
+ * For logging that follows a completed change (sign-in, sign-out, security
+ * settings): a failed log write must not turn that success into an error.
+ */
+export async function logActivityBestEffort(
+  request: ActivitySource,
+  userId: string,
+  action: ActivityAction,
+) {
+  try {
+    await logActivity(request, userId, action);
+  } catch {
+    console.error(JSON.stringify({ event: "activity-log-failed", action }));
+  }
 }

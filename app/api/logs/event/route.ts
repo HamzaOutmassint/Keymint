@@ -9,9 +9,11 @@ import {
   requireSession,
 } from "@/server/http";
 
+// Sign-in, sign-out and security changes are logged by the server when they
+// happen; the browser cannot add or fake those entries.
 const eventSchema = z.object({
   action: z.enum([
-    "LOGIN", "LOGOUT", "PASSWORD_VIEWED", "PASSWORD_COPIED",
+    "PASSWORD_VIEWED", "PASSWORD_COPIED",
     "PASSWORD_CREATED", "PASSWORD_EDITED", "PASSWORD_DELETED",
     "RECOVERY_CODES_VIEWED", "RECOVERY_CODE_COPIED",
     "CATEGORY_CREATED", "CATEGORY_DELETED", "SETTINGS_CHANGED",

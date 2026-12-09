@@ -1,6 +1,5 @@
-import { betterAuth } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
-import { APIError } from "better-auth/api";
+import { betterAuth, type BetterAuthPlugin } from "better-auth";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
@@ -18,12 +17,38 @@ import {
   trustedProxyIpPolicy,
 } from "@/lib/security-policy";
 import { revokeVerificationStateAfterPasswordReset } from "@/server/security/auth-lifecycle";
-import { handleAuthAfterHook, type AuthAfterHookContext } from "@/server/security/auth-after-hook";
+import {
+  handleAuthAfterHook,
+  handleSignInAfterHook,
+  SIGN_IN_PATHS,
+  type AuthAfterHookContext,
+} from "@/server/security/auth-after-hook";
+import { handleAuthBeforeHook } from "@/server/security/auth-before-hook";
 import { resolveServerSecurityEnvironment } from "@/lib/server-env";
 import { reserveTotpStep } from "@/server/security/totp";
 import { assertPasskeyUserVerified } from "@/server/security/passkeys";
 
 const securityEnvironment = resolveServerSecurityEnvironment();
+
+/**
+ * Logs completed sign-ins on the server. Plugin hooks run after the user
+ * hooks, in plugin order, so listing this after twoFactor() lets it see
+ * whether a password sign-in became a pending second-factor challenge.
+ */
+const signInActivity = {
+  id: "keymint-sign-in-activity",
+  hooks: {
+    after: [
+      {
+        matcher: (context) => SIGN_IN_PATHS.has(context.path ?? ""),
+        handler: createAuthMiddleware(async (context) => {
+          await handleSignInAfterHook(context as unknown as AuthAfterHookContext);
+        }),
+      },
+    ],
+  },
+} satisfies BetterAuthPlugin;
+
 export const auth = betterAuth({
   appName: "Keymint",
   secret: securityEnvironment.authSecret,
@@ -97,7 +122,19 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (context) => {
-      if (context.path !== "/two-factor/verify-totp") return;
+      if (context.path !== "/two-factor/verify-totp") {
+        await handleAuthBeforeHook({
+          path: context.path,
+          body: context.body,
+          headers: context.headers,
+          loadSession: () =>
+            getSessionFromCtx(context, {
+              disableCookieCache: true,
+              disableRefresh: true,
+            }),
+        });
+        return;
+      }
       // Enrollment uses Keymint's pending-factor endpoint. This hook applies to
       // sign-in challenges only and claims a matching step before session issue.
       if (context.context.session) return;
@@ -122,7 +159,7 @@ export const auth = betterAuth({
       }
     }),
     after: createAuthMiddleware(async (context) => {
-      await handleAuthAfterHook(context as AuthAfterHookContext);
+      await handleAuthAfterHook(context as unknown as AuthAfterHookContext);
     }),
   },
   plugins: [
@@ -155,6 +192,7 @@ export const auth = betterAuth({
         },
       },
     }),
+    signInActivity,
     nextCookies(),
   ],
 });

@@ -16,7 +16,7 @@ import {
   ViewOffSlashIcon,
 } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/icons";
-import { Button, FormField, IconButton, Modal, api } from "@/components/ui";
+import { Button, FormField, IconButton, Modal } from "@/components/ui";
 import { authClient } from "@/lib/auth-client";
 import { loginSchema } from "@/features/auth/schemas";
 
@@ -36,13 +36,7 @@ export default function LoginPage() {
     defaultValues: { email: "", password: "", rememberMe: false },
   });
 
-  async function completeLogin() {
-    await api("/api/logs/event", {
-      method: "POST",
-      body: JSON.stringify({
-        action: "LOGIN",
-      }),
-    }).catch(() => undefined);
+  function completeLogin() {
     router.push("/");
     router.refresh();
   }
@@ -67,7 +61,7 @@ export default function LoginPage() {
       setTwoFactorPending(true);
       return;
     }
-    await completeLogin();
+    completeLogin();
   }
 
   async function verifyFactor() {
@@ -85,7 +79,7 @@ export default function LoginPage() {
       setCode("");
       setFactorMode("totp");
       setTrustDevice(false);
-      await completeLogin();
+      completeLogin();
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -197,7 +191,7 @@ export default function LoginPage() {
                 setError(result.error.message ?? "Passkey sign-in was not completed");
                 return;
               }
-              await completeLogin();
+              completeLogin();
             }}
             icon={<Icon icon={Shield01Icon} size={17} />}
           >
