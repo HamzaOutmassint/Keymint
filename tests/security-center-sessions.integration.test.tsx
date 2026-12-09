@@ -2,11 +2,10 @@
 
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  listSessions: vi.fn(),
   revokeOtherSessions: vi.fn(),
   api: vi.fn(),
 }));
@@ -17,9 +16,7 @@ vi.mock("@/lib/auth-client", () => ({
     refetch: vi.fn(),
   }),
   authClient: {
-    listSessions: mocks.listSessions,
     revokeOtherSessions: mocks.revokeOtherSessions,
-    revokeSession: vi.fn(),
     passkey: { listUserPasskeys: vi.fn(async () => ({ data: [] })) },
     twoFactor: {},
   },
@@ -28,51 +25,75 @@ vi.mock("@/components/ui", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/components/ui")>(),
   api: mocks.api,
 }));
-vi.mock("@/features/activity/log-client", () => ({ logClientActivity: vi.fn(async () => undefined) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { SecurityCenter } from "@/features/settings/security-center";
+import type { AccountSession } from "@/server/security/account-sessions";
 
-const STALE = { error: { message: "Session is not fresh", status: 403 } };
-const DEVICES = {
-  data: [
-    { id: "1", token: "this-device", userAgent: "Chrome/1 Windows", ipAddress: "", createdAt: new Date().toISOString() },
-    { id: "2", token: "other", userAgent: "Firefox/1 Android", ipAddress: "", createdAt: new Date().toISOString() },
-  ],
-};
+const now = new Date().toISOString();
+const later = new Date(Date.now() + 86_400_000).toISOString();
+const THIS_DEVICE = { id: "s-1", current: true, label: "Firefox on Linux", ipAddress: null, lastActiveAt: now, expiresAt: later };
+const OTHER = { id: "s-2", current: false, label: "Chrome on Android", ipAddress: "203.0.113.7", lastActiveAt: now, expiresAt: later };
+
+let devices: AccountSession[];
 
 function renderCenter() {
-  const client = new QueryClient();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}><SecurityCenter /></QueryClientProvider>);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  devices = [THIS_DEVICE, OTHER];
   mocks.revokeOtherSessions.mockResolvedValue({ data: { status: true } });
-  mocks.api.mockResolvedValue({ reauthenticated: true });
+  mocks.api.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/api/security/sessions") return devices;
+    if (url === "/api/security/sessions/revoke") {
+      const { id } = JSON.parse(String(init?.body));
+      devices = devices.filter((device) => device.id !== id);
+      return { revoked: true };
+    }
+    throw new Error(`unexpected ${url}`);
+  });
 });
 afterEach(cleanup);
 
-describe("signed-in devices when the sign-in is no longer recent", () => {
-  it("still offers to sign out other devices", async () => {
-    mocks.listSessions.mockResolvedValue(STALE);
+describe("signed-in devices", () => {
+  it("lists devices without asking for the password", async () => {
     renderCenter();
-    expect(await screen.findByText(/Confirm your login password to see which devices/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Sign out other devices" }));
-    await waitFor(() => expect(mocks.revokeOtherSessions).toHaveBeenCalledTimes(1));
+    const roster = await screen.findByLabelText("Signed-in devices");
+    expect(await within(roster).findByText(/Chrome on Android/)).toBeInTheDocument();
+    expect(within(roster).getByText(/Firefox on Linux/)).toBeInTheDocument();
+    expect(within(roster).getByText("This device")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Login password")).not.toBeInTheDocument();
+    // Only other devices get a sign-out button.
+    expect(within(roster).getAllByRole("button", { name: "Sign out" })).toHaveLength(1);
   });
 
-  it("lists the devices after the password is confirmed", async () => {
-    mocks.listSessions.mockResolvedValueOnce(STALE).mockResolvedValue(DEVICES);
+  it("signs out one device by id and removes it from the list", async () => {
     renderCenter();
-    fireEvent.click(await screen.findByRole("button", { name: "Show devices" }));
-    fireEvent.change(screen.getByLabelText("Login password"), { target: { value: "login-password" } });
-    const dialogButtons = screen.getAllByRole("button", { name: "Show devices" });
-    fireEvent.click(dialogButtons.at(-1)!);
-    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/api/security/reauth", expect.objectContaining({
-      method: "POST", body: JSON.stringify({ password: "login-password" }),
+    const roster = await screen.findByLabelText("Signed-in devices");
+    fireEvent.click(await within(roster).findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/api/security/sessions/revoke", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ id: "s-2" }),
     })));
-    expect(await screen.findByText(/Firefox on Android/)).toBeInTheDocument();
-    expect(screen.queryByText(/Confirm your login password to see which devices/)).not.toBeInTheDocument();
+    await waitFor(() => expect(within(roster).queryByText(/Chrome on Android/)).not.toBeInTheDocument());
+  });
+
+  it("offers a retry when the list fails", async () => {
+    mocks.api.mockRejectedValueOnce(new Error("offline"));
+    renderCenter();
+    expect(await screen.findByText("Signed-in devices could not be loaded.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Chrome on Android/)).toBeInTheDocument();
+    expect(screen.queryByText("Signed-in devices could not be loaded.")).not.toBeInTheDocument();
+  });
+
+  it("can sign out other devices even when the list failed to load", async () => {
+    mocks.api.mockRejectedValueOnce(new Error("offline"));
+    renderCenter();
+    expect(await screen.findByText("Signed-in devices could not be loaded.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out other devices" }));
+    await waitFor(() => expect(mocks.revokeOtherSessions).toHaveBeenCalledTimes(1));
   });
 });

@@ -110,7 +110,7 @@ Open **Settings** to:
 - change your email address (both the old and the new address must confirm);
 - set up, replace, or remove an authenticator app, and regenerate recovery codes;
 - add or remove passkeys;
-- review and revoke active sessions;
+- see the devices signed in to your account and sign any of them out (a device stays listed until it signs out or its session expires, even if the browser was closed);
 - change your Master Password;
 - rotate your Vault Key.
 

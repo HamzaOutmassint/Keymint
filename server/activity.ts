@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getIP } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { trustedProxyIpPolicy } from "@/lib/security-policy";
+import { describeUserAgent } from "@/lib/user-agent";
 import { enforceUserActivityRetention } from "@/server/retention";
 
 export const ACTIVITY_DESCRIPTIONS = {
@@ -58,28 +59,7 @@ export type ActivitySource = Request | Headers;
 
 function clientInfo(source: ActivitySource) {
   const headers = source instanceof Headers ? source : source.headers;
-  const ua = headers.get("user-agent") ?? "Unknown";
-  const browser = /Edg\//.test(ua)
-    ? "Edge"
-    : /Firefox\//.test(ua)
-      ? "Firefox"
-      : /Chrome\//.test(ua)
-        ? "Chrome"
-        : /Safari\//.test(ua)
-          ? "Safari"
-          : "Unknown";
-  const os = /Windows/.test(ua)
-    ? "Windows"
-    : /Mac OS/.test(ua)
-      ? "macOS"
-      : /Android/.test(ua)
-        ? "Android"
-        : /iPhone|iPad/.test(ua)
-          ? "iOS"
-          : /Linux/.test(ua)
-            ? "Linux"
-            : "Unknown";
-  const device = /Mobile|Android|iPhone/.test(ua) ? "Mobile" : "Desktop";
+  const { browser, os, device } = describeUserAgent(headers.get("user-agent"));
   const proxyPolicy = trustedProxyIpPolicy();
   const ip = coarseNetwork(getIP(headers, {
     advanced: { ipAddress: { ...proxyPolicy, ipv6Subnet: 48 } },

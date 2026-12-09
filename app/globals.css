@@ -1562,7 +1562,7 @@ svg {
     background: var(--danger-soft);
     color: var(--danger);
 }
-.sessions-reauth-body {
+.alert-action-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;

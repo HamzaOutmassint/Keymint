@@ -80,6 +80,8 @@ Sensitive responses are sent with `Cache-Control: no-store`.
 | `POST` | `/api/security/totp/enrollment` | `{ password, secondFactor? }` | Starts TOTP enrollment. Returns the URI, recovery codes, and expiry. `secondFactor` (a current authenticator code or a recovery code) is required to replace an active authenticator. |
 | `PUT` | `/api/security/totp/enrollment` | `{ code }` | Activates the pending factor and signs out other sessions |
 | `POST` | `/api/security/passkeys/delete` | `{ id, password }` | Deletes a passkey and signs out other sessions |
+| `GET` | `/api/security/sessions` | none | Lists the account's active sessions as `{ id, current, label, ipAddress, lastActiveAt, expiresAt }`, this device first. Needs no recent sign-in and never returns session tokens. |
+| `POST` | `/api/security/sessions/revoke` | `{ id }` | Signs out one other device. The current session cannot be revoked here; use sign-out. 30 requests per minute. |
 | `GET` | `/api/security/email-change/request` | None | Returns the pending email change, if any |
 | `POST` | `/api/security/email-change/request` | `{ newEmail, password }` | Starts an email change and emails the current address. 3 per hour. |
 | `DELETE` | `/api/security/email-change/request` | None | Cancels the pending change |
@@ -198,7 +200,7 @@ These are served by the catch-all `/api/auth/[...all]` handler and used through 
 - password reset and login-password change;
 - TOTP and recovery-code challenges, trusted devices, disabling TOTP, and regenerating recovery codes;
 - passkey sign-in, registration, and listing;
-- listing and revoking sessions.
+- signing out all other sessions (the device list and single-device sign-out use Keymint's `/api/security/sessions` routes).
 
 Better Auth's own email-change, TOTP-enable, and passkey-delete endpoints are **disabled**. Keymint's security routes above replace them.
 

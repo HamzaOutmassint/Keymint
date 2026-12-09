@@ -28,8 +28,11 @@ describe("authentication surface", () => {
 
   it("supports recovery-code replacement and session revocation", () => {
     expect(securityCenter).toContain("generateBackupCodes");
-    expect(securityCenter).toContain("listSessions");
-    expect(securityCenter).toContain("revokeSession");
+    expect(securityCenter).toContain('"/api/security/sessions"');
+    expect(securityCenter).toContain('"/api/security/sessions/revoke"');
+    // Session tokens stay on the server; the list works by session id.
+    expect(securityCenter).not.toContain("listSessions");
+    expect(securityCenter).not.toContain(".token");
     expect(securityCenter).toContain("revokeOtherSessions");
   });
 

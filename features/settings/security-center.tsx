@@ -15,6 +15,7 @@ import { Icon } from "@/components/icons";
 import { Alert, Button, FormField, Modal, api } from "@/components/ui";
 import { authClient, useSession } from "@/lib/auth-client";
 import { SECOND_FACTOR_HEADER } from "@/lib/security-policy";
+import type { AccountSession } from "@/server/security/account-sessions";
 
 type Dialog =
   | null
@@ -22,8 +23,7 @@ type Dialog =
   | "totp-disable"
   | "recovery-codes"
   | "passkey-add"
-  | "passkey-delete"
-  | "sessions-reauth";
+  | "passkey-delete";
 
 type Enrollment = {
   totpURI: string;
@@ -40,41 +40,17 @@ type PasskeyRecord = {
   createdAt: Date | string;
 };
 
-type SessionRecord = {
-  id: string;
-  token: string;
-  ipAddress?: string | null;
-  userAgent?: string | null;
-  createdAt: Date | string;
-};
+function dateTimeLabel(value: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
 
 function dateLabel(value: Date | string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(
     new Date(value),
   );
-}
-
-function deviceLabel(userAgent?: string | null) {
-  if (!userAgent) return "Unknown device";
-  const browser = /Edg\//.test(userAgent)
-    ? "Edge"
-    : /Firefox\//.test(userAgent)
-      ? "Firefox"
-      : /Chrome\//.test(userAgent)
-        ? "Chrome"
-        : /Safari\//.test(userAgent)
-          ? "Safari"
-          : "Browser";
-  const os = /Windows/.test(userAgent)
-    ? "Windows"
-    : /Mac OS/.test(userAgent)
-      ? "macOS"
-      : /Android/.test(userAgent)
-        ? "Android"
-        : /iPhone|iPad/.test(userAgent)
-          ? "iOS"
-          : "device";
-  return `${browser} on ${os}`;
 }
 
 export function SecurityCenter() {
@@ -96,7 +72,6 @@ export function SecurityCenter() {
   const secondFactorFetchOptions = {
     headers: { [SECOND_FACTOR_HEADER]: secondFactor.trim() },
   };
-  const currentToken = session.data?.session.token;
 
   const passkeys = useQuery({
     queryKey: ["passkeys"],
@@ -107,16 +82,10 @@ export function SecurityCenter() {
     },
   });
   const sessions = useQuery({
-    queryKey: ["auth-sessions"],
-    queryFn: async () => {
-      const result = await authClient.listSessions();
-      if (result.error) throw new Error(result.error.message);
-      return (result.data ?? []) as SessionRecord[];
-    },
-    // Listing needs a sign-in from the last 5 minutes; the error state below
-    // asks for the password instead of retrying.
-    retry: false,
+    queryKey: ["account-sessions"],
+    queryFn: () => api<AccountSession[]>("/api/security/sessions"),
   });
+
 
   function close() {
     setDialog(null);
@@ -133,7 +102,7 @@ export function SecurityCenter() {
     await Promise.all([
       session.refetch(),
       queryClient.invalidateQueries({ queryKey: ["passkeys"] }),
-      queryClient.invalidateQueries({ queryKey: ["auth-sessions"] }),
+      queryClient.invalidateQueries({ queryKey: ["account-sessions"] }),
     ]);
   }
 
@@ -211,15 +180,6 @@ export function SecurityCenter() {
         await refreshSecurityState();
         return;
       }
-      if (dialog === "sessions-reauth") {
-        await api("/api/security/reauth", {
-          method: "POST",
-          body: JSON.stringify({ password }),
-        });
-        close();
-        await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
-        return;
-      }
       if (dialog === "passkey-delete" && selectedPasskey) {
         await api("/api/security/passkeys/delete", {
           method: "POST",
@@ -236,12 +196,14 @@ export function SecurityCenter() {
     }
   }
 
-  async function revokeSession(token: string) {
+  async function revokeSession(id: string) {
     try {
-      const result = await authClient.revokeSession({ token });
-      if (result.error) throw new Error(result.error.message);
+      await api("/api/security/sessions/revoke", {
+        method: "POST",
+        body: JSON.stringify({ id }),
+      });
       toast.success("Device signed out");
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
+      await queryClient.invalidateQueries({ queryKey: ["account-sessions"] });
     } catch (error) {
       toast.error((error as Error).message);
     }
@@ -252,7 +214,7 @@ export function SecurityCenter() {
       const result = await authClient.revokeOtherSessions();
       if (result.error) throw new Error(result.error.message);
       toast.success("Other devices signed out");
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
+      await queryClient.invalidateQueries({ queryKey: ["account-sessions"] });
     } catch (error) {
       toast.error((error as Error).message);
     }
@@ -383,33 +345,33 @@ export function SecurityCenter() {
             </Button>
           </div>
           {sessions.isError && (
-            <Alert variant="info">
-              <div className="sessions-reauth-body">
-                <span>Confirm your login password to see which devices are signed in.</span>
-                <Button onClick={() => setDialog("sessions-reauth")}>Show devices</Button>
+            <Alert variant="danger">
+              <div className="alert-action-row">
+                <span>Signed-in devices could not be loaded.</span>
+                <Button onClick={() => sessions.refetch()}>Try again</Button>
               </div>
             </Alert>
           )}
           <div className="security-roster" aria-label="Signed-in devices">
             {sessions.data?.map((item) => {
-              const current = item.token === currentToken;
+              const current = item.current;
               return (
                 <div className="security-roster-item" key={item.id}>
                   <Icon icon={ComputerIcon} size={18} />
                   <div>
                     <strong>
-                      {deviceLabel(item.userAgent)}{" "}
+                      {item.label}{" "}
                       {current && (
                         <span className="current-device">This device</span>
                       )}
                     </strong>
                     <span>
-                      {item.ipAddress || "IP unavailable"} · Signed in{" "}
-                      {dateLabel(item.createdAt)}
+                      {item.ipAddress || "IP unavailable"} · Last active{" "}
+                      {dateTimeLabel(item.lastActiveAt)}
                     </span>
                   </div>
                   {!current && (
-                    <Button onClick={() => revokeSession(item.token)}>
+                    <Button onClick={() => revokeSession(item.id)}>
                       Sign out
                     </Button>
                   )}
@@ -436,18 +398,14 @@ export function SecurityCenter() {
                 ? "Replace recovery codes"
                 : dialog === "passkey-add"
                   ? "Add a passkey"
-                  : dialog === "sessions-reauth"
-                    ? "Show signed-in devices"
-                    : "Remove passkey"
+                  : "Remove passkey"
         }
         description={
           dialog === "passkey-add"
             ? "Confirm your login password, then verify with this device."
             : dialog === "passkey-delete"
               ? "Confirm your login password before removing this sign-in factor."
-              : dialog === "sessions-reauth"
-                ? "For your protection, the device list needs a recent sign-in."
-                : undefined
+              : undefined
         }
         footer={
           <>
@@ -473,9 +431,7 @@ export function SecurityCenter() {
                   ? "Done"
                   : dialog === "passkey-delete"
                     ? "Remove passkey"
-                    : dialog === "sessions-reauth"
-                      ? "Show devices"
-                      : "Continue"}
+                    : "Continue"}
             </Button>
           </>
         }
@@ -484,8 +440,7 @@ export function SecurityCenter() {
           dialog === "totp-disable" ||
           (dialog === "recovery-codes" && !shownCodes.length) ||
           dialog === "passkey-add" ||
-          dialog === "passkey-delete" ||
-          dialog === "sessions-reauth") &&
+          dialog === "passkey-delete") &&
           !enrollment && (
             <>
               {dialog === "passkey-add" && (
@@ -517,7 +472,7 @@ export function SecurityCenter() {
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </FormField>
-              {twoFactorEnabled && dialog !== "passkey-delete" && dialog !== "sessions-reauth" && (
+              {twoFactorEnabled && dialog !== "passkey-delete" && (
                 <FormField
                   label="Authenticator code or recovery code"
                   htmlFor="security-second-factor"
