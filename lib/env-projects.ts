@@ -4,6 +4,7 @@ import {
   envEnvironmentNameIdentity,
   ENV_KEY_PATTERN,
   MAX_ENV_ENVIRONMENTS,
+  MAX_ENV_VARIABLE_NOTE_LENGTH,
   MAX_ENV_VARIABLES_PER_ENVIRONMENT,
   MAX_RECORD_PLAINTEXT_BYTES,
   type EnvEnvironmentV1,
@@ -35,6 +36,19 @@ export class EnvProjectOperationError extends Error {
 /** Suggests whether a newly imported variable should be masked. */
 export function suggestSecret(key: string): boolean {
   return !PUBLIC_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/**
+ * Builds a stored variable. A blank note is left out rather than stored empty,
+ * and a non-blank one is trimmed, which is the only form the validator accepts.
+ */
+export function buildVariable(fields: { key: string; secret: boolean; value: string; note?: string }): EnvVariableV1 {
+  const note = fields.note?.trim() ?? "";
+  if (Array.from(note).length > MAX_ENV_VARIABLE_NOTE_LENGTH) {
+    throw new EnvProjectOperationError(`A note can have at most ${MAX_ENV_VARIABLE_NOTE_LENGTH} characters.`);
+  }
+  const base = { key: fields.key, secret: fields.secret, value: fields.value };
+  return note ? { ...base, note } : base;
 }
 
 /** True when the environment name looks like production, which deserves an extra confirmation. */
@@ -172,7 +186,7 @@ export function setVariable(
   return replaceEnvironment(value, environmentId, (environment) => {
     const conflict = environment.variables.some((item) => item.key === variable.key && item.key !== originalKey);
     if (conflict) throw new EnvProjectOperationError(`${variable.key} already exists in ${environment.name}.`);
-    const next = { key: variable.key, secret: variable.secret, value: variable.value };
+    const next = buildVariable(variable);
     if (originalKey !== undefined) {
       if (!environment.variables.some((item) => item.key === originalKey)) {
         throw new EnvProjectOperationError(`${originalKey} no longer exists. It may have been changed in another tab.`);
@@ -237,7 +251,7 @@ export function planEnvImport(
       if (!current) plan.added.push(item.key);
       else if (current.value === item.value && current.secret === item.secret) plan.unchanged.push(item.key);
       else plan.changed.push(item.key);
-      plan.variables.push({ ...item });
+      plan.variables.push(buildVariable({ ...item, note: item.note ?? current?.note }));
     }
     return plan;
   }
@@ -251,7 +265,7 @@ export function planEnvImport(
       // different `secret` here is a change the user made on purpose.
       if (incoming.value === item.value && incoming.secret === item.secret) plan.unchanged.push(item.key);
       else plan.changed.push(item.key);
-      plan.variables.push({ key: item.key, secret: incoming.secret, value: incoming.value });
+      plan.variables.push(buildVariable({ key: item.key, secret: incoming.secret, value: incoming.value, note: incoming.note ?? item.note }));
     } else if (incoming.value === item.value) {
       plan.unchanged.push(item.key);
       plan.variables.push({ ...item });

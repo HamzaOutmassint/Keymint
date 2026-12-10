@@ -96,7 +96,10 @@ export function VariableTable({
           const shown = !variable.secret || isRevealed(variable.key);
           return (
             <li key={variable.key} className="env-variable-row">
-              <code className="env-key" title={variable.key}>{variable.key}</code>
+              <span className="env-key-cell">
+                <code className="env-key" title={variable.key}>{variable.key}</code>
+                {variable.note && <span className="env-variable-note" title={variable.note}>{variable.note}</span>}
+              </span>
               <span className="env-value-cell">
                 {shown ? (
                   <RevealedValue value={variable.value} />

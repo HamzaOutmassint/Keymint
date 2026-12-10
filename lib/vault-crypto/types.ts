@@ -180,8 +180,14 @@ export interface VaultActivityValueV1 extends JsonObject {
   recordId: string | null;
 }
 
-/** One environment variable. `secret` only controls masking in the UI; every value is encrypted. */
-export interface EnvVariableV1 extends JsonObject {
+/**
+ * One environment variable. `secret` only controls masking in the UI; every value is encrypted.
+ * `note` says what the variable is for. It is omitted entirely (never empty) when there is no
+ * note, so records written before the field existed remain valid byte-for-byte.
+ */
+export type EnvVariableV1 = EnvVariableFieldsV1 & { note?: string };
+
+export interface EnvVariableFieldsV1 extends JsonObject {
   key: string;
   secret: boolean;
   value: string;

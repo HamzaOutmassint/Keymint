@@ -2313,6 +2313,26 @@ svg {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.env-key-cell {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+}
+.env-variable-note {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+.env-note-input {
+    min-height: 56px;
+}
 .env-value-cell {
     min-width: 0;
 }

@@ -42,6 +42,7 @@ export const MAX_ENV_VARIABLES_PER_ENVIRONMENT = 500 as const;
 export const MAX_ENV_KEY_LENGTH = 256 as const;
 // The 64 KiB record cap is the binding limit; this bound only guards the validator.
 export const MAX_ENV_VALUE_LENGTH = 65536 as const;
+export const MAX_ENV_VARIABLE_NOTE_LENGTH = 500 as const;
 /** A portable environment variable name: ASCII letter or underscore, then letters, digits, `_`, `.`, `-`. */
 export const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,255}$/;
 
@@ -197,7 +198,9 @@ function validateEnvProjectValue(value: unknown): void {
     const keys = new Set<string>();
     variables.forEach((variable: unknown, variableIndex: number) => {
       const position = `${where} variable ${variableIndex + 1}`;
-      assertExactKeys(variable, ["key", "secret", "value"], position);
+      // Variables written before notes existed, or without a note, omit the field entirely.
+      const hasNote = typeof variable === "object" && variable !== null && "note" in variable;
+      assertExactKeys(variable, hasNote ? ["key", "note", "secret", "value"] : ["key", "secret", "value"], position);
       if (typeof variable.key !== "string" || !ENV_KEY_PATTERN.test(variable.key)) {
         throw new TypeError(`${position} key is not a valid environment variable name`);
       }
@@ -210,6 +213,12 @@ function validateEnvProjectValue(value: unknown): void {
       }
       if (ENV_VALUE_FORBIDDEN_CHARACTER.test(variable.value)) {
         throw new TypeError(`${where} key ${variable.key} value contains a forbidden control character`);
+      }
+      if (hasNote) {
+        assertStringLength(variable.note, 1, MAX_ENV_VARIABLE_NOTE_LENGTH, `${where} key ${variable.key} note`);
+        if (variable.note.trim() !== variable.note || ENV_VALUE_FORBIDDEN_CHARACTER.test(variable.note)) {
+          throw new TypeError(`${where} key ${variable.key} note must be trimmed text without control characters`);
+        }
       }
     });
   });
