@@ -130,6 +130,11 @@ describe("environment projects in the vault snapshot", () => {
     expect(searchVault(snapshot, "prod-value").envProjects).toHaveLength(0);
     expect(searchVault(snapshot, "   ").envProjects).toEqual([]);
   });
+
+  it("searches variable notes", async () => {
+    const snapshot = await snapshotOf([payload(value([{ key: "STRIPE_KEY", secret: true, value: SECRET_VALUE, note: "Checkout payments" }]))]);
+    expect(searchVault(snapshot, "checkout").envProjects).toHaveLength(1);
+  });
 });
 
 describe("records that cannot be decrypted", () => {
@@ -274,6 +279,20 @@ describe("environment project operations", () => {
     expect(setVariableSecret(renamed, DEV, "B", false).environments[0].variables[1]).toEqual({ key: "B", secret: false, value: "b" });
   });
 
+  it("stores a trimmed note, omits a blank one, and keeps it through renames, masking, and copies", () => {
+    const withNote = setVariable(value([]), DEV, { key: "STRIPE_KEY", secret: true, value: "sk", note: "  Checkout payments  " });
+    expect(withNote.environments[0].variables[0]).toEqual({ key: "STRIPE_KEY", secret: true, value: "sk", note: "Checkout payments" });
+    const blank = setVariable(value([]), DEV, { key: "PLAIN", secret: true, value: "x", note: "   " });
+    expect(blank.environments[0].variables[0]).not.toHaveProperty("note");
+    const renamed = setVariable(withNote, DEV, { key: "STRIPE_SECRET", secret: true, value: "sk", note: "Checkout payments" }, "STRIPE_KEY");
+    expect(setVariableSecret(renamed, DEV, "STRIPE_SECRET", false).environments[0].variables[0].note).toBe("Checkout payments");
+    const cleared = setVariable(renamed, DEV, { key: "STRIPE_SECRET", secret: true, value: "sk", note: "" }, "STRIPE_SECRET");
+    expect(cleared.environments[0].variables[0]).not.toHaveProperty("note");
+    expect(addEnvironment(withNote, "Staging", DEV).environments[2].variables[0].note).toBe("Checkout payments");
+    expect(() => setVariable(value([]), DEV, { key: "A", secret: true, value: "x", note: "n".repeat(501) }))
+      .toThrow(EnvProjectOperationError);
+  });
+
   it("suggests framework public prefixes as non-secret", () => {
     expect(suggestSecret("NEXT_PUBLIC_SITE_URL")).toBe(false);
     expect(suggestSecret("VITE_API_URL")).toBe(false);
@@ -317,6 +336,15 @@ describe("import strategies", () => {
     const plan = planEnvImport(existing, imported, "replace");
     expect(plan).toMatchObject({ added: ["NEW"], changed: ["CHANGE"], unchanged: ["KEEP"], removed: ["ONLY_EXISTING"] });
     expect(plan.variables).toEqual(imported);
+  });
+
+  it("keeps the notes of existing variables, which a .env file cannot carry", () => {
+    const noted: EnvVariableV1[] = existing.map((item) => ({ ...item, note: `About ${item.key}` }));
+    for (const strategy of ["add", "overwrite", "replace"] as const) {
+      const plan = planEnvImport(noted, imported, strategy);
+      expect(plan.variables.find((item) => item.key === "CHANGE")?.note).toBe("About CHANGE");
+      expect(plan.variables.find((item) => item.key === "NEW")).not.toHaveProperty("note");
+    }
   });
 
   it("applies to one environment and enforces the variable limit", () => {

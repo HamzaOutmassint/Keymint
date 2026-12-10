@@ -6,7 +6,7 @@ import { Alert, Button, FormField, Modal } from "@/components/ui";
 import { useVaultMutations } from "@/features/vault/data";
 import { logClientActivityThrottled } from "@/features/activity/log-client";
 import { EnvProjectOperationError, setVariable, suggestSecret } from "@/lib/env-projects";
-import type { EnvEnvironmentV1, EnvVariableV1 } from "@/lib/vault-crypto";
+import { MAX_ENV_VARIABLE_NOTE_LENGTH, type EnvEnvironmentV1, type EnvVariableV1 } from "@/lib/vault-crypto";
 import type { EnvProject } from "@/types/vault";
 import { envKeySchema, firstIssue } from "./schemas";
 import { SENSITIVE_INPUT_PROPS } from "./sensitive-input";
@@ -34,6 +34,7 @@ export function VariableEditorModal({
   // For an existing secret the value field starts hidden: "keep" saves the stored value unchanged.
   const [valueMode, setValueMode] = useState<"keep" | "edit">(editingSecret ? "keep" : "edit");
   const [value, setValue] = useState(editingSecret ? "" : variable?.value ?? "");
+  const [note, setNote] = useState(variable?.note ?? "");
   const [keyError, setKeyError] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -81,6 +82,10 @@ export function VariableEditorModal({
       setKeyError(keyIssue);
       return;
     }
+    if (FORBIDDEN_VALUE_CHARACTER.test(note)) {
+      setError("The note contains a control character that cannot be stored.");
+      return;
+    }
     if (valueMode === "edit" && FORBIDDEN_VALUE_CHARACTER.test(value)) {
       setError("The value contains a control character that cannot be stored.");
       return;
@@ -92,7 +97,7 @@ export function VariableEditorModal({
         const latest = current.environments.find((item) => item.id === environment.id)
           ?.variables.find((item) => item.key === variable?.key);
         const nextValue = valueMode === "keep" ? latest?.value ?? "" : value;
-        return setVariable(current, environment.id, { key, secret, value: nextValue }, variable?.key);
+        return setVariable(current, environment.id, { key, secret, value: nextValue, note }, variable?.key);
       });
       toast.success(variable ? `${key} updated` : `${key} added to ${environment.name}`);
       onClose();
@@ -173,6 +178,21 @@ export function VariableEditorModal({
             />
           </FormField>
         )}
+        <FormField
+          label="Note"
+          htmlFor="env-variable-note"
+          description="Optional. What this variable is for, so you remember later."
+        >
+          <textarea
+            id="env-variable-note"
+            className="textarea env-note-input"
+            rows={2}
+            maxLength={MAX_ENV_VARIABLE_NOTE_LENGTH}
+            placeholder="Stripe secret key for the checkout service"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </FormField>
         <div className="env-secret-setting">
           <div>
             <strong id="env-variable-secret-label">Secret</strong>

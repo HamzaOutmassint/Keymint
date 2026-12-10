@@ -279,7 +279,7 @@ export function useVaultMutations() {
 
 /**
  * Searches decrypted data in the browser. Environment projects match on the
- * project name, environment names, and variable keys, never on values.
+ * project name, environment names, variable keys, and variable notes, never on values.
  */
 export function searchVault(snapshot: VaultSnapshot, query: string) {
   const needle = query.trim().toLocaleLowerCase();
@@ -295,7 +295,9 @@ export function searchVault(snapshot: VaultSnapshot, query: string) {
     project.name.toLocaleLowerCase().includes(needle) ||
     project.environments.some((environment) =>
       environment.name.toLocaleLowerCase().includes(needle) ||
-      environment.variables.some((variable) => variable.key.toLocaleLowerCase().includes(needle))),
+      environment.variables.some((variable) =>
+        variable.key.toLocaleLowerCase().includes(needle) ||
+        Boolean(variable.note?.toLocaleLowerCase().includes(needle)))),
   ).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 20);
   return { credentials, categories, envProjects, recent };
 }

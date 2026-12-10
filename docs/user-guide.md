@@ -88,7 +88,7 @@ Recovery codes are included in encrypted `.kmvault` backups but **not** in CSV e
 
 The **Projects** page keeps each project's environment variables, such as `DATABASE_URL` or API keys, encrypted in your vault. A new project starts with **Development**, **Preview**, and **Production** environments; you can add, rename, copy, or delete environments in each project.
 
-- **Add variable** stores one name and value. Variables are **secret** by default, which means the value stays masked until you reveal it. Names starting with a public prefix such as `NEXT_PUBLIC_` or `VITE_` are suggested as not secret, because those frameworks put them in the code sent to browsers. Every value is encrypted either way.
+- **Add variable** stores one name and value, plus an optional note (up to 500 characters) saying what the variable is for. The note is encrypted with the value, shown under the name, kept when an import updates the value, and found by search. Variables are **secret** by default, which means the value stays masked until you reveal it. Names starting with a public prefix such as `NEXT_PUBLIC_` or `VITE_` are suggested as not secret, because those frameworks put them in the code sent to browsers. Every value is encrypted either way.
 - **Import .env** reads a `.env` file, such as `.env.local`, or pasted text in your browser. Check the preview, then choose whether to add only new variables, also update existing ones, or replace the whole environment. Lines Keymint cannot read are listed by line number.
 - **Copy as .env** copies one environment to the clipboard in `.env` format. Paste it straight where it is needed. Variables that cannot be written safely in that format, including names with `.` or `-`, are listed so you can copy them one at a time. Keymint does not offer a `.env` download, because a file on disk is not encrypted.
 - Revealed values hide again after 30 seconds, or as soon as you switch tab or environment.
@@ -99,7 +99,7 @@ One project can hold up to 20 environments and 500 variables per environment, wi
 
 - **Dashboard** shows your counts, recent entries, and favourites.
 - **Folders** can be created, renamed, sorted, and deleted. Deleting a folder keeps its passwords; they just become uncategorised.
-- **Search** looks through names, usernames, emails, websites, notes, folder names, and project, environment, and variable names. Variable values are never searched. It runs entirely in your browser. Open it with `Ctrl + K` on Windows and Linux, or `⌘ + K` on macOS.
+- **Search** looks through names, usernames, emails, websites, notes, folder names, and project, environment, and variable names, and variable notes. Variable values are never searched. It runs entirely in your browser. Open it with `Ctrl + K` on Windows and Linux, or `⌘ + K` on macOS.
 
 ## Account security settings
 
