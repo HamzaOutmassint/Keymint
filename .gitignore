@@ -33,3 +33,4 @@ Thumbs.db
 
 # Deployment platforms
 .vercel/
+/docs/finding
